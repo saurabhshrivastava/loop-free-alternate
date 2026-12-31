@@ -1,0 +1,887 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rfc xmlns:xi="http://www.w3.org/2001/XInclude" ipr="trust200902"
+     docName="draft-shrivastava-rtgwg-lfa-slack-computation-00" category="info"
+     submissionType="IETF" version="3" xml:lang="en" tocInclude="true" tocDepth="3"
+     sortRefs="true" symRefs="true">
+  <front>
+    <title abbrev="LFA Computation from Slack Rows">Computing Loop-Free Alternates, Remote LFAs and
+    TI-LFA Repair Paths from Slack Rows</title>
+    <seriesInfo name="Internet-Draft" value="draft-shrivastava-rtgwg-lfa-slack-computation-00"/>
+    <author fullname="Saurabh Shrivastava" initials="S." surname="Shrivastava">
+      <organization/>
+      <address>
+        <email>saurabhs@stanfordalumni.org</email>
+      </address>
+    </author>
+    <date year="2026" month="December" day="31"/>
+    <area>Routing</area>
+    <workgroup>Routing Area Working Group</workgroup>
+    <keyword>IP fast reroute</keyword>
+    <keyword>LFA</keyword>
+    <keyword>remote LFA</keyword>
+    <keyword>TI-LFA</keyword>
+    <keyword>incremental SPF</keyword>
+    <keyword>micro-loop</keyword>
+    <abstract>
+      <t>Loop-free alternates (RFC 5286), remote LFAs (RFC 7490), node-protecting remote LFAs
+      (RFC 8102) and TI-LFA repair paths (RFC 9855) are defined by inequalities between
+      shortest-path distances.  Evaluated as written, they need one shortest-path computation (SPF)
+      per neighbor and further ones per candidate tunnel endpoint or per destination, and the RFCs
+      do not say how to update the result after a topology change.</t>
+      <t>This document describes a way to compute exactly the same alternates from one SPF at
+      the computing router, one "slack row" per neighbor, and one truncated search per failed next
+      hop.  It also describes how to keep this state up to date after a link or node change, how to
+      tabulate the reaction to every single failure in advance, how to derive TI-LFA repair
+      lists from the same state, and how to obtain segment lists that avoid micro-loops after
+      a link event.  It changes no protocol and no forwarding behavior.  A
+      reference implementation, a test vector and instructions for validating every claim are
+      included.</t>
+    </abstract>
+  </front>
+  <middle>
+    <section anchor="intro">
+      <name>Introduction</name>
+      <t>A router S that loses the link to its primary next hop E can continue to forward if it has
+      precomputed a repair path.  <xref target="RFC5286"/> selects loop-free alternates (LFAs) among
+      the neighbors of S, <xref target="RFC7490"/> adds tunnel endpoints (remote LFAs, "PQ nodes"),
+      <xref target="RFC8102"/> adds node protection for remote LFAs, and <xref target="RFC9855"/>
+      (TI-LFA) encodes the post-convergence path as a segment list.  All four are specified by
+      inequalities between shortest-path distances, and the text of each suggests the same way to
+      obtain those distances: additional SPF computations.</t>
+      <ul>
+        <li>RFC 5286 uses the SPF "from the perspective of each neighbor".</li>
+        <li>RFC 7490 adds a reverse SPF per neighbor when costs are asymmetric.</li>
+        <li>RFC 8102 needs a forward SPF rooted at each candidate PQ node and, because of that cost,
+        asks implementations to limit the number of candidates (default 16, Section 2.3.4 of
+        <xref target="RFC8102"/>), which can leave protectable destinations unprotected.</li>
+        <li>RFC 9855 needs the shortest-path tree after each failure and notes the cost of
+        computing a Q-space per destination (Section 4.3 of <xref target="RFC9855"/>).</li>
+        <li>None of them describes an incremental computation after a single link or node
+        change.</li>
+      </ul>
+      <t>This document describes a computation that returns the same sets with less work.  It
+      rests on one observation: with h(v), the distance from S to v, as a potential, every
+      inequality above compares a "slack" with a threshold, and the slack of a neighbor N towards
+      a destination v is non-zero only for the destinations for which N is loop-free.  The
+      neighbor SPFs are therefore replaced by truncated searches that visit only those
+      destinations, and the per-PQ-node SPFs of RFC 8102 by one truncated multi-source search per
+      failed next hop.</t>
+      <t>The document is Informational.  It specifies no protocol element, and a router that uses
+      it is indistinguishable on the wire from one that evaluates the RFC inequalities directly.
+      Its intended readers are implementers of IP fast reroute and people who want to audit such
+      an implementation.  Proofs, measurements and comparisons with other published methods are
+      in <xref target="SLACK"/>; this document is self-contained as far as the procedures are
+      concerned.</t>
+      <section anchor="results">
+        <name>Summary of Measured Results</name>
+        <t>The figures below are from <xref target="SLACK"/>.  They count arc scans (one scan is
+        one look at one link from one settled router; a full SPF scans every link in both
+        directions once, which is called one "SPF unit") in a Python prototype on 225 real
+        topologies with 5 to 200 routers.  They are not router benchmarks.</t>
+        <ul>
+          <li>From scratch, per router: 16.9 SPF units for RFC 5286 + RFC 7490 + RFC 8102 without a
+          candidate limit, 10.7 with the limit of 16 (which loses protected destinations on
+          about 30% of the topologies), 3.5 for the procedure of <xref target="compute"/>, with
+          identical output.</li>
+          <li>After one link or router change: 1.0 to 1.6 SPF units for the update of <xref
+          target="update"/>, against 2.1 to 4.1 when every SPF tree of the RFC procedure is
+          maintained by incremental SPF.  Most of this gain is in the node-protecting remote
+          part; for local LFAs alone the two are close.</li>
+          <li>With the tables of <xref target="tables"/>: about 20 table entries written per
+          failure on average (6 in the median), after a first run about 20 times longer.</li>
+          <li>TI-LFA (<xref target="tilfa"/>): about 6 SPF units per router for link and node
+          protection of all destinations.  Keeping the post-convergence distances up to date
+          (<xref target="tilfaupdate"/>) costs 0.9 to 1.4 SPF units per link failure or
+          repair.</li>
+          <li>Micro-loops (<xref target="uloop"/>): after a link failure or repair, 3.1 routers
+          per computing router need a segment list on average, and finding all lists costs
+          about a quarter of an SPF unit on top of the update of the tree of S.</li>
+        </ul>
+      </section>
+    </section>
+
+    <section anchor="terms">
+      <name>Terminology and Notation</name>
+      <t>The network is a graph with positive integer link costs.  Unless stated otherwise costs
+      are symmetric (the cost of a link is the same in both directions); <xref target="asym"/>
+      covers the asymmetric case.</t>
+      <dl newline="false" spacing="normal">
+        <dt>S</dt><dd>the computing router (the point of local repair).</dd>
+        <dt>N</dt><dd>a neighbor of S; k is the number of neighbors.</dd>
+        <dt>D</dt><dd>a destination.</dd>
+        <dt>E</dt><dd>a primary next hop of D, considered failed (or the far end of the failed
+        link S-E).</dd>
+        <dt>d(a,b)</dt><dd>shortest-path distance from a to b.</dd>
+        <dt>h(v)</dt><dd>d(S,v), the result of the SPF at S.</dd>
+        <dt>nh(D)</dt><dd>the set of primary next hops of D: the neighbors E with cost(S,E) +
+        d(E,D) = h(D).  It has several members under equal-cost multipath (ECMP).</dd>
+        <dt>slack(N,v)</dt><dd>d(N,S) + h(v) - d(N,v) for a neighbor N.  It is never negative, and
+        it is zero exactly when S lies on a shortest path from N to v.</dd>
+        <dt>slack row of N</dt><dd>the list of pairs (v, slack(N,v)) with slack(N,v) &gt; 0.</dd>
+        <dt>L(v)</dt><dd>the set of neighbors N with slack(N,v) &gt; 0.</dd>
+        <dt>SPF unit</dt><dd>the number of arc scans of one full SPF; used to state costs.</dd>
+      </dl>
+    </section>
+
+    <section anchor="slack">
+      <name>The RFC Conditions in Terms of Slack</name>
+      <t>The statements of this section are proved in <xref target="SLACK"/>; those marked (*)
+      are also machine-checked there (<xref target="validate"/>).</t>
+      <section>
+        <name>Distances from Rows</name>
+        <t>For a neighbor N and any router v (*):</t>
+        <artwork><![CDATA[
+   d(N,v) = d(N,S) + h(v) - slack(N,v)
+]]></artwork>
+        <t>so the SPF tree of a neighbor is the SPF tree of S shifted by a constant, corrected only
+        on the slack row of N.  With symmetric costs slack(N,v) is at most 2 * d(N,S).  Everything
+        that RFC 5286, RFC 7490 and RFC 8102 derive from neighbor SPFs can be derived from h and
+        the slack rows.</t>
+      </section>
+      <section anchor="local">
+        <name>Local Alternates (RFC 5286)</name>
+        <t>For a destination D, a primary next hop E in nh(D) and a neighbor N other than E (*):</t>
+        <artwork><![CDATA[
+   Inequality 1 (loop-free)        slack(N,D) > 0
+   Inequality 2 (downstream)       slack(N,D) > d(N,S)
+   Inequality 3 (node-protecting)  slack(N,D) > slack(N,E)
+]]></artwork>
+        <t>The difference slack(N,D) - slack(N,E) is the margin of the node-protecting condition:
+        it equals d(N,E) + d(E,D) - d(N,D).</t>
+      </section>
+      <section anchor="pq">
+        <name>P-space, Q-space and PQ Nodes (RFC 7490, RFC 8102)</name>
+        <t>With symmetric costs, for a protected link S-E and a candidate Y other than S and E
+        (*):</t>
+        <ul>
+          <li>Y is in the Q-space of E if and only if E is in L(Y).</li>
+          <li>Y is in the extended P-space if and only if L(Y) contains a neighbor other than
+          E.</li>
+          <li>Hence Y is a (link-protecting) PQ node if and only if E is in L(Y) and L(Y) has at
+          least two members.</li>
+          <li>Y is in the node-protecting extended P-space of <xref target="RFC8102"/> if and only
+          if some neighbor N other than E satisfies slack(N,Y) - slack(N,E) &gt; slack(E,Y) -
+          2 * h(E).  Only the neighbors in L(Y) need to be tried.</li>
+        </ul>
+      </section>
+      <section anchor="ball">
+        <name>The Path from a PQ Node to the Destination (RFC 8102)</name>
+        <t>Section 2.3.2 of <xref target="RFC8102"/> requires that the shortest paths from the PQ
+        node Y to the destination D avoid the failed next hop E, and Section 2.3.3 requires this
+        for every primary next hop when D has several.  Let H = nh(D) and define, for a candidate
+        Y,</t>
+        <artwork><![CDATA[
+   rho(Y) = 2 * h(Y) - max over E' in H of slack(E',Y)
+   dr(Y,D) = d(Y,D) + h(Y) - h(D)
+]]></artwork>
+        <t>Then no shortest path from Y to D passes through any member of H if and only if
+        dr(Y,D) &lt; rho(Y), and rho(Y) - dr(Y,D) is the smallest margin over the members of H (*).
+        The quantity dr is the shortest-path distance when every link (u,v) is given the
+        "reduced" cost cost(u,v) + h(u) - h(v), which is never negative.  The destinations that Y
+        protects are therefore a ball around Y in the reduced costs, and one threshold per
+        candidate covers node protection and ECMP together.  rho(Y) needs only row entries:
+        slack(E',Y) is the entry of Y in the row of E'.</t>
+      </section>
+    </section>
+
+    <section anchor="compute">
+      <name>Computing the Alternates</name>
+      <section>
+        <name>Step 1: SPF at S</name>
+        <t>Run the ordinary SPF at S.  It gives h(v) for every router and nh(D) for every
+        destination.</t>
+      </section>
+      <section anchor="rows">
+        <name>Step 2: Slack Rows</name>
+        <t>The row of a neighbor N is obtained by a search from N in the reduced costs that
+        discards every label greater than or equal to 2 * h(N).  A router v settled with label x
+        has slack(N,v) = 2 * h(N) - x; routers that are not reached have slack zero.  The search
+        visits exactly the routers for which N is loop-free, and their links.</t>
+        <t>The k searches can be run as one ("grouped sweep"): a queue entry is a pair (label,
+        router) carrying the set of neighbors that reach this router with this label, as a bit
+        mask; entries are processed in order of label and, among equal labels, in order of h.
+        Neighbors whose labels coincide then share the scan of the links.  With symmetric integer
+        costs of at most W, at most min(k, 2W) different labels meet at a router, which bounds the
+        work by that many SPF units.  The function grouped_sweep in <xref target="code"/> is this
+        procedure.</t>
+        <t>For unit costs the rows follow from the breadth-first search of S and two passes of
+        bitwise OR over its levels; see <xref target="SLACK"/>.</t>
+      </section>
+      <section>
+        <name>Step 3: Local Alternates</name>
+        <t>For every destination D and every E in nh(D), apply <xref target="local"/> to the
+        members of L(D).  All loop-free, downstream and node-protecting alternates are obtained,
+        with their margins, so that any selection policy (<xref target="RFC7916"/>) can be
+        applied.</t>
+      </section>
+      <section>
+        <name>Step 4: PQ Sets</name>
+        <t>For every protected next hop E, apply <xref target="pq"/>.  No reverse SPF and no
+        further search is needed when costs are symmetric.</t>
+      </section>
+      <section anchor="union">
+        <name>Step 5: Node-Protecting Remote Alternates</name>
+        <t>Group the destinations that still lack a node-protecting alternate by (E, H), where E is
+        the failed next hop and H = nh(D); without ECMP there is one group per next hop.  For one
+        group, let the candidates Y be the node-protecting PQ nodes of E, compute rho(Y) as in
+        <xref target="ball"/>, and let K be the largest rho(Y).  Run one search in the reduced
+        costs that starts from every candidate Y with initial label K - rho(Y), lets each label
+        carry the candidate it started from, and discards labels greater than or equal to K.</t>
+        <ul>
+          <li>A destination D of the group has a node-protecting remote LFA if and only if it is
+          settled.</li>
+          <li>The candidate carried by its label is a valid tunnel endpoint for D.</li>
+          <li>K minus the label is the largest margin that any candidate achieves for D.</li>
+        </ul>
+        <t>This replaces the SPF per PQ node of RFC 8102 by one truncated search per group, with
+        no limit on the number of candidates and no loss of coverage (*).  The function
+        union_of_balls in <xref target="code"/> is this search.</t>
+      </section>
+      <section anchor="selection">
+        <name>Which Alternate Is Returned</name>
+        <t>The sets computed are those of the RFCs.  Where several alternates are valid, the RFCs
+        leave the choice to policy.  The searches above naturally return, for node-protecting
+        remote LFAs, the endpoint of largest margin (ties broken towards the smaller router
+        identifier), not the endpoint closest to S that <xref target="RFC7490"/> suggests for
+        link protection.  For link-protecting PQ nodes the complete sets are available and the
+        closest member can be selected as usual.  An implementation that needs a different
+        preference among node-protecting endpoints can evaluate <xref target="ball"/> for its
+        preferred candidates in order; whether the closest valid endpoint of every destination
+        can be found in one search is an open question.</t>
+      </section>
+      <section anchor="asym">
+        <name>Asymmetric Costs</name>
+        <t>With asymmetric costs, d(N,S) differs from h(N); the rows are computed with the radius
+        d(N,S) + h(N), which needs the reverse SPF of S.  The Q-space test of <xref target="pq"/>
+        needs the rows of the reversed graph (one more sweep).  <xref target="ball"/> and <xref
+        target="union"/> hold unchanged.  The reference implementation, <xref target="update"/>
+        and <xref target="tilfa"/> assume symmetric costs.</t>
+      </section>
+    </section>
+
+    <section anchor="update">
+      <name>Maintaining the State after a Topology Change</name>
+      <section>
+        <name>The State as Capped Labels</name>
+        <t>In original (not reduced) costs the state consists of three kinds of shortest-path
+        labels, each stored only below a per-router cap:</t>
+        <artwork><![CDATA[
+   structure     seeds (offset)       label of v      stored if
+   ------------  -------------------  --------------  -----------
+   tree of S     S (0)                h(v)            always
+   row of N      N (0)                d(N,v)          < h(N)+h(v)
+   search (E,H)  Y (h(Y) - rho(Y))    min over Y of   < h(v)
+                                      offset+d(Y,v)
+]]></artwork>
+        <t>For the row, slack(N,v) = h(N) + h(v) - label.  For the search of a group, the margin of
+        a destination D is h(D) - label, and the label carries the identifier of its seed.</t>
+      </section>
+      <section anchor="routine">
+        <name>Update Procedure for One Structure</name>
+        <t>After an event, some link costs, some caps and some seed offsets have changed.  The
+        following procedure, which is the dynamic shortest-path algorithm of <xref target="RR96"/>
+        with the cap added, restores the labels:</t>
+        <ol>
+          <li>Find the labels that lost their support.  A stored label is supported if it is not
+          smaller than its own seed offset (for a seed), or not smaller than the label of a
+          stored, unmarked neighbor plus the cost of the link from that neighbor.  Starting from
+          the ends of links whose cost increased, from seeds whose offset increased and from
+          stored routers that are no longer below their cap, mark every stored router without
+          support and re-examine the stored neighbors of each router so marked.</li>
+          <li>Delete the marked labels.  For every marked router, every router whose cap changed
+          and that has a stored neighbor, every end of a link whose cost decreased and every
+          seed whose offset decreased, collect the best offer (label of a stored neighbor plus
+          link cost, or own offset) that is below its current label, or below its cap if it has
+          no label.</li>
+          <li>Run Dijkstra's algorithm from these offers, accepting an offer if it is below the
+          current label, or below the cap for a router without label.</li>
+        </ol>
+        <t>The work is proportional to the number of labels that change and their links (with
+        logarithmic queue cost), provided the support of a label is tracked by a counter as in
+        <xref target="RR96"/>.</t>
+      </section>
+      <section>
+        <name>Order of Updates</name>
+        <ol>
+          <li>Update the tree of S.  This gives the routers whose h changed, hence whose caps
+          changed.</li>
+          <li>For every neighbor N: if N is new or h(N) changed, rebuild its row (<xref
+          target="rows"/>); otherwise update the row.  A bit mask per router that records which
+          rows store it identifies, with one OR over the neighbors of each router whose h
+          changed, the rows that need to look at that router.</li>
+          <li>Re-derive Steps 3 and 4 of <xref target="compute"/> for the destinations whose
+          entries changed; this yields the groups, candidates and offsets of Step 5.</li>
+          <li>For every group: run a new search if the group is new, drop the search if the group
+          disappeared, otherwise update it.</li>
+        </ol>
+        <t>Outside the slack row of N, the SPF tree of N repeats every change of the tree of S.
+        An implementation that maintains full neighbor trees pays for these changes once per
+        neighbor; the rows do not store them.</t>
+      </section>
+      <section anchor="tables">
+        <name>Single-Failure Tables (Optional)</name>
+        <t>Failures are rare and the topology is stable between them, so a router may spend more on
+        the first computation to make the reaction to a failure cheaper:</t>
+        <ol>
+          <li>After computing the state, for every link and every other router f: apply the
+          failure of f with <xref target="routine"/>, record the output entries and the labels
+          that change (old and new value), and undo the update.</li>
+          <li>When f fails, write the recorded new output entries.  No search is run.  When f
+          returns, write the old ones back.</li>
+          <li>If another event arrives while f is down, write the recorded labels into the state
+          (again without a search), handle the event with <xref target="routine"/>, and rebuild
+          the tables for the new topology in the background.</li>
+        </ol>
+        <t>The reaction to a tabulated failure costs as many writes as there are output entries
+        that change, which no method can improve.  The alternates that protect against the next
+        failure are thus installed by a table patch.  The tables cover the failure of one link
+        or one router of the tabulated topology and its repair; simultaneous failures,
+        shared-risk groups and other changes are handled by the update procedure.</t>
+      </section>
+      <section anchor="batch">
+        <name>Several Changes at Once</name>
+        <t>Link-state protocols delay the computation after an event so that the events of one
+        failure are handled together <xref target="RFC8405"/>, and a router that fails or starts
+        changes all of its links.  The procedure of <xref target="routine"/> accepts any set of
+        changes: all changed links are given to one invocation.  A removed router is the removal
+        of its links; a new router is a router without labels that receives its first links.</t>
+        <t>The state after the procedure consists of the capped labels of the new topology, and
+        these depend on the topology only.  Processing a set of changes in one invocation, one
+        change at a time in any order, or by a computation from scratch therefore yields the same
+        state and the same alternates.</t>
+        <t>One invocation for the whole set usually costs less than one invocation per change
+        (in 90 to 98 percent of the measured cases).  For more
+        than a few simultaneous changes, a computation from scratch (<xref target="compute"/>) is
+        cheaper than an update: in the measurements of <xref target="SLACK"/> the update was
+        cheaper on average for 2 simultaneous changes but not for 4 with geographic costs, and for
+        8 but not for 16 with hop counts.  An implementation can abandon an update when its cost
+        reaches that of the last computation from scratch and recompute; the result is the
+        same and the cost is then bounded by two computations from scratch.</t>
+      </section>
+    </section>
+
+    <section anchor="tilfa">
+      <name>TI-LFA Repair Paths from the Same State</name>
+      <t>This section applies to symmetric costs and to the failure X of a primary next hop E
+      (node protection) or of the link S-E (link protection).  Links of S that fail together
+      (local shared-risk groups) are treated in <xref target="srlg"/>; other shared-risk
+      groups are not covered.</t>
+      <section>
+        <name>Post-Convergence Distances</name>
+        <t>When the link S-E fails, the routers whose distance from S changes are those whose only
+        primary next hop is E (the set T(E)).  When the node E fails, they are the routers all of
+        whose shortest paths from S contain E (the set A(E)); these sets are obtained for all E by
+        one pass over the routers in order of h, intersecting bit masks along shortest-path
+        predecessors.  In both cases the new distances are obtained by Dijkstra's algorithm
+        restricted to the affected set, started with the labels h(p) + cost(p,q) for the links
+        (p,q) that enter the affected set from unaffected routers.  The sets T(E) of different
+        next hops are disjoint, and so are the sets A(E), so all protected links together, and
+        all protected nodes together, cost about one SPF.</t>
+      </section>
+      <section>
+        <name>P-Space and Q-Space Tests on the Post-Convergence Path</name>
+        <t>Let new(v) be the distance from S after the failure, N1 the first hop of the
+        post-convergence path to D, and x, y routers on that path.  With the definitions of
+        Section 4 of <xref target="RFC9855"/>:</t>
+        <artwork><![CDATA[
+   x is in Q(D,X)   iff  new(D) - new(x) < via(x,D)
+       link S-E:  via(x,D) = h(x) + h(D)
+       node E:    via(x,D) = d(E,x) + d(E,D)
+
+   y is in P(N1,X)
+       link S-E:  iff  slack(N1,y) > 0
+       node E:    iff  d(N1,y) < d(N1,E) + d(E,y)
+]]></artwork>
+        <t>All distances from N1 and E are read from their rows (<xref target="slack"/>).  No SPF is
+        run from a neighbor, from a destination or on a changed topology.  The segment list then
+        follows Section 5 of <xref target="RFC9855"/> from the last P node and the first Q node of
+        the path.</t>
+      </section>
+      <section>
+        <name>Link Protection in Closed Form</name>
+        <t>For a destination D in T(E), let (p,q) be the link on which the post-convergence path
+        enters T(E), and let delta = new(D) - h(D).  Then the repair list is</t>
+        <ul>
+          <li>empty, if p = S or 2 * h(N1) &gt; delta (the first hop is a loop-free alternate);</li>
+          <li>one node segment, if 2 * h(p) &gt; delta (to p) or slack(N1,q) &gt; 0 (to q);</li>
+          <li>otherwise the node segment of p followed by the adjacency segment from p to q.</li>
+        </ul>
+        <t>The local search only has to carry the entry link and the first hop with each label; no
+        path is walked.  That two segments suffice for link protection with symmetric costs is
+        well known; the closed form states which case applies.</t>
+      </section>
+      <section anchor="tilfaupdate">
+        <name>Keeping the Post-Convergence Distances Up to Date</name>
+        <t>The searches above need not be repeated after a topology change.  Give every router v
+        at most one class per protection mode: for link protection the next hop E with
+        nh(v) = {E}; for node protection the primary next hop E, other than v, with
+        nh(E) = nh(v).  A class of the second kind contains A(E) and is read from the next-hop
+        sets, so the pass with bit masks is not needed.  The label of v is its distance from S
+        after the failure that its class stands for, together with the link on which the new
+        path enters the class.  It satisfies</t>
+        <artwork><![CDATA[
+   label(v) = minimum, over the links (u,v) that are not part of
+              the failed element, of
+                 label(u) + cost(u,v)   if u is in the class of v
+                 h(u) + cost(u,v)       otherwise; entry link (u,v)
+]]></artwork>
+        <t>This is a shortest-path computation from a virtual source, so the procedure of <xref
+        target="update"/> applies to it unchanged.  A label loses its support when a link cost
+        rises, when h(u) rises for the router u outside the class that the label came from, or
+        when a router on its path leaves the class; offers arise where a cost or h(u) falls or
+        where a router joins or leaves a class.  The state is one label per router and protection
+        mode, whatever the number of protected links and nodes.</t>
+        <t>The cost of an update is proportional to the routers whose h or class changed, with
+        their links, plus the labels that change.  After the failure of b links chosen at random,
+        the expected number of labels that change is at most b * n * L * (L + 1) / m per mode,
+        where L bounds the number of links on the shortest paths from S to any one router, before
+        or after a protected failure; this does not grow with the size of the network.  The closed
+        form above is then evaluated again for the destinations whose label changed, and the path
+        walk for node protection for the destinations of the classes in which a label
+        changed.</t>
+      </section>
+      <section anchor="srlg">
+        <name>Links of S That Fail Together</name>
+        <t>RFC 9855 also protects a local shared-risk group: links of S that are assumed to
+        fail together.  Let G be the set of neighbors at the far ends of these links and X the
+        failure of all of them.  The computation is that of link protection, with two
+        changes.</t>
+        <ul>
+          <li>The routers whose distance from S changes are the routers v for which nh(v) is
+          not empty and lies inside G.  The search is restricted to this set, and no link from
+          S into G is used as an entering link.</li>
+          <li>The closed form does not apply.  The path is followed as for node protection,
+          with the two tests of link protection: x is in Q(D,X) iff
+          new(D) - new(x) &lt; h(x) + h(D), and y is in P(N1,X) iff slack(N1,y) &gt; 0.</li>
+        </ul>
+        <t>Both tests hold because every path through a failed link passes through S.  Groups
+        that have no link in common affect disjoint sets of routers, so the searches for all
+        groups of S together cost about one SPF, where an evaluation as written needs one SPF
+        per group.  In the procedure of <xref target="tilfaupdate"/> the class of v for this
+        mode is the group that contains nh(v), and the state is again one label per router.  A
+        router of the affected set that lies on the new path is not always in the Q-space of
+        the destination, so a list can need more than two segments.</t>
+      </section>
+      <section anchor="norows">
+        <name>Link Protection Without Rows</name>
+        <t>A router that computes TI-LFA link protection and nothing else does not need the
+        rows.  The sets of affected routers are read from the next-hop sets of the SPF at S;
+        the search and the Q test of link protection use h and the new distances only; and
+        the P node is taken among the routers outside the affected set, which S reaches
+        without the link.  A repair then needs at most two segments: none if the first hop of
+        the new path is in the Q-space of the destination; one node segment if the last
+        router of the new path outside the affected set is; and otherwise that node segment
+        followed by the adjacency segment of the link by which the path enters the affected
+        set.  The cost is one SPF plus the searches, at most three SPF units for all links of
+        S whatever its degree, where a computation with one SPF per protected link costs
+        k + 1.  The new distances and the Q nodes are those of the computation with rows.
+        The list can have two segments where the rows find one: on the measured topologies
+        with geographic costs this happens for 4.7% of the repairs against 0.9%.</t>
+      </section>
+    </section>
+
+    <section anchor="uloop">
+      <name>Segment Lists That Avoid Micro-Loops</name>
+      <t>While the routers of a network install their new tables after a topology change, a
+      packet can loop between a router that still forwards along the old shortest paths and one
+      that already uses the new ones <xref target="RFC5715"/>.  TI-LFA does not prevent such
+      loops at routers other than the point of local repair, and the local delay of <xref
+      target="RFC8333"/> removes only those next to a failed link.  <xref
+      target="I-D.bashandy-rtgwg-segment-routing-uloop"/> lets a converged router send its
+      traffic along the new shortest path with an explicit segment list for a limited time, and
+      leaves the computation of the list open.  This section gives the lists for one link
+      event (failure, repair or cost change) in a network with symmetric costs.  They are read
+      off the update of <xref target="update"/>; no SPF is run from the link or from a
+      destination.</t>
+      <section>
+        <name>The Affected Routers</name>
+        <t>Let c be the topology, before or after the event, in which the link costs less (for
+        a failure the one before, for a repair the one after), h_c and d_c the distances in c,
+        a the end of the link nearer to S in c and b the other end.  h' is the distance from S
+        after the event.  M is the set of routers that have the link on at least one shortest
+        path from S in c.  It is found by following, from b, the links (u,v) with
+        h_c(u) + cost(u,v) = h_c(v), provided that h_c(a) + cost(a,b) = h_c(b); otherwise M is
+        empty.  Without equal-cost paths M is the set of routers whose distance from S
+        changes.</t>
+        <t>Call a pair of routers (x,t) "clear" if no shortest path from x to t in c uses the
+        link.  All routers on the shortest paths of a clear pair forward a packet for t alike
+        with their old and with their new tables.  Three facts make the computation cheap:</t>
+        <ul>
+          <li>(S,t) is clear exactly if t is outside M.</li>
+          <li>(x,t) is clear whenever x and t are both in M.</li>
+          <li>For t in M and a neighbor N of S, (N,t) is clear exactly if
+          slack(N,t) &gt; slack(N,a), with the slack of <xref target="terms"/> taken in c.</li>
+        </ul>
+        <t>The second fact needs symmetric costs.</t>
+      </section>
+      <section anchor="ulooprule">
+        <name>The Lists</name>
+        <t>Destinations outside M keep their next hops and need no list.  For D in M, follow
+        the links (u,v) with h'(u) + cost(u,v) = h'(v) backwards from D, moving to a router
+        outside M as soon as there is one; let (p,q) be the last link, with p outside M and q
+        in M.  The first rule that applies gives the list:</t>
+        <artwork><![CDATA[
+   1. p = S:  no segment, next hop q.
+   2. A next hop N1 of D after the event has
+      slack(N1,D) > slack(N1,a) in c:  no segment, next hop N1.
+   3. low + h_c(D) - h_c(a) > h'(D) - h'(p):  node segment of p.
+      Here low is the largest of |h_c(p) - h_c(a)| and
+      |d_c(N,p) - d_c(N,a)| over the neighbors N of S.
+   4. Otherwise:  node segment of p, adjacency segment p -> q.
+]]></artwork>
+        <t>In every case the packet travels along a shortest path of the new topology, whatever
+        mixture of old and new tables the other routers use.  This also holds when every router
+        that has converged applies the same rules: a router on the path of a list finds the
+        active segment outside its own set M and forwards by its table, so no list is put on
+        top of another.  Rule 2 is an exact test.  Rule 3 is sufficient; with the true distance
+        d_c(p,a) in place of low it is exact.  When the link is cheaper before the event, the
+        slacks of rule 2 are those before the event, so the update keeps the previous value of
+        each label that it changes until the lists are computed.</t>
+        <t>The cost is that of visiting the routers of M and their links, plus one comparison
+        per neighbor of S for each router of M.  For a failed link chosen at random the expected
+        number of routers in M is at most n * L / m, with L as in <xref target="tilfaupdate"/>.
+        On the measured topologies M had 3.1 routers on average.  After a failure, 28% of the
+        destinations in M needed no segment, 63% one and 9% two; after a repair 22%, 1% and
+        77%, because the new paths run over the repaired link.  Without lists, a loop was
+        possible for 18% of the destinations in M after a failure and for 43% after a
+        repair.</t>
+      </section>
+      <section>
+        <name>Limits</name>
+        <t>The rules cover one link event in a network with symmetric costs.  Router events,
+        shared-risk groups and several simultaneous events are not covered.  The time for which
+        the lists are used, and the behavior at the point of failure, are those of <xref
+        target="I-D.bashandy-rtgwg-segment-routing-uloop"/>.  An adjacency segment over a
+        repaired link assumes that the router at its tail forwards on it as soon as it
+        advertises the link.  The list of rule 4 for a link failure is the known form; what
+        this section adds is its derivation from the update, the cases of repair and cost
+        change, the treatment of equal-cost paths, and rules 2 and 3.</t>
+      </section>
+    </section>
+
+    <section anchor="cost">
+      <name>Cost</name>
+      <t>Notation: T is the cost of one SPF, k the number of neighbors, p the number of PQ nodes
+      evaluated, c the number of groups of <xref target="union"/> (at most k without ECMP).</t>
+      <artwork><![CDATA[
+   Procedure                               Searches
+   --------------------------------------  --------------------------
+   RFC 5286 + RFC 7490 as written          (1 + k) T
+   + RFC 8102 as written                   (1 + k + p) T
+   + RFC 8102 with the limit of 16         (1 + k + min(p, 16 c)) T
+   This document, Steps 1 to 5             T + rows + c truncated
+                                           searches  (at most
+                                           (1 + min(k, 2W) + c) T)
+]]></artwork>
+      <t>The arithmetic of <xref target="pq"/> (of the order of k * k * n operations) is common
+      to all exact procedures for remote LFAs.  In the worst case the rows cost k SPF units, as
+      in RFC 5286; <xref target="SLACK"/> shows, under a standard complexity hypothesis, that no
+      procedure can compute the complete alternate sets of a router substantially faster than
+      that, so the gain for local LFAs is a constant factor, while the gain for RFC 8102 (c
+      searches instead of p) is structural.</t>
+      <t>After one topology change, the update of <xref target="update"/> costs in proportion
+      to the labels that change; with the tables of <xref target="tables"/> the reaction to a
+      single failure costs the number of output entries that change.</t>
+    </section>
+
+    <section anchor="code">
+      <name>Reference Implementation</name>
+      <t>The following Python module needs only the standard library.  The function
+      rfc_reference evaluates the inequalities of RFC 5286, RFC 7490 and RFC 8102 as they are
+      written, with one SPF per neighbor and one per candidate tunnel endpoint; the RFCs contain
+      no code, so it is this document's transcription of their text.  The function
+      slack_pipeline is the procedure of <xref target="compute"/> for symmetric costs, including
+      ECMP.  Both return the same dictionary, and their equality is the correctness check.
+      Running the module performs this check on random networks and prints the arc scans of
+      both.</t>
+      <sourcecode type="python" markers="true" name="lfa_reference.py"><![CDATA[
+@@CODE@@]]></sourcecode>
+    </section>
+
+    <section anchor="vector">
+      <name>Test Vector</name>
+      <t>Seven routers 0 to 6, computing router S = 0, links (router, router, cost):</t>
+      <artwork><![CDATA[
+   (0,1,1) (0,2,1) (0,4,1) (1,2,1) (1,3,1)
+   (1,5,2) (2,6,2) (4,6,2) (5,6,3)
+]]></artwork>
+      <t>Distances from S: h = [0, 1, 1, 2, 1, 3, 3].  Destination 6 has two primary next hops (2
+      and 4).  Both functions of <xref target="code"/> return the following, where a pair (E, D)
+      is a failed primary next hop and a destination, and a value (m, A) is a margin and an
+      alternate:</t>
+      <artwork><![CDATA[
+   Best loop-free alternate (RFC 5286, Inequality 1)
+     (1,1): (1, 2)   (1,3): (1, 2)   (1,5): (1, 2)   (2,2): (1, 1)
+     (2,6): (2, 4)   (4,4): none     (4,6): (2, 2)
+
+   Best node-protecting alternate (Inequality 3)
+     (2,6): (2, 4)   (4,6): (2, 2)   all others: none
+
+   Link-protecting PQ nodes (RFC 7490)
+     E=1: {2, 3, 5, 6}   E=2: {1, 3, 5, 6}   E=4: {6}
+
+   PQ nodes in the node-protecting extended P-space (RFC 8102)
+     E=1: {2, 6}         E=2: {1, 3, 5, 6}   E=4: {6}
+
+   Best-margin node-protecting remote LFA (RFC 8102), computed for
+   the pairs without a node-protecting local alternate
+     (1,3): none     (1,5): (2, 6)
+
+   Arc scans: 108 for rfc_reference (6 SPFs), 56 for slack_pipeline
+]]></artwork>
+      <t>Destination 3 is reachable only through router 1, so nothing protects it against the
+      failure of that node.  Destination 5 is protected by a tunnel to router 6.</t>
+    </section>
+
+    <section anchor="validate">
+      <name>Validating This Document</name>
+      <t>The claims of this document can be checked without trusting its text.  The reference
+      implementation, the programs behind every figure, and the formal proofs are distributed
+      with <xref target="SLACK"/> in a public repository <xref target="ARTIFACTS"/>, with a
+      script that runs all checks and prints one line (PASS, FAIL or SKIP) per claim:</t>
+      <artwork><![CDATA[
+   bash reproduce.sh         2 to 5 minutes: 27 checks
+   bash reproduce.sh full    about 30 minutes: larger model checking
+   bash reproduce.sh all     everything; every measurement is run
+                             again and compared with the figures
+]]></artwork>
+      <t>What each kind of check establishes:</t>
+      <ul>
+        <li>Proof assistant (Coq): the statements marked (*) in <xref target="slack"/> and <xref
+        target="compute"/>, for networks of any size, without axioms: the slack identities, the
+        ball rule of <xref target="ball"/>, the formulas of <xref target="pq"/>, that a truncated
+        search yields exactly the slack row, and that the search of <xref target="union"/>
+        returns a valid endpoint of largest margin or none exactly when none exists.</li>
+        <li>Model checking (TLA+): the search of <xref target="union"/> and the grouped sweep on
+        every connected network with up to 5 routers and costs up to 2, and the unit-cost passes
+        with up to 6 routers, for every order of equal labels; deliberately wrong variants are
+        rejected.</li>
+        <li>Exhaustive test: the module of <xref target="code"/> on all 85,898 connected networks
+        of 3 to 6 routers within a small cost range, every router as S, against an independent
+        oracle written from the RFC inequalities.</li>
+        <li>Randomized and real-topology tests against brute-force oracles: ECMP, the update
+        procedure (state after every event and after every set of simultaneous events equals
+        recomputation), the single-failure tables,
+        the TI-LFA tests for links, nodes and local shared-risk groups (against the definitions
+        of RFC 9855 evaluated with all-pairs distances before and after each failure), and the TI-LFA labels of <xref
+        target="tilfaupdate"/> (equal to recomputation after every set of events).</li>
+        <li>Forwarding simulation: the lists of <xref target="ulooprule"/> for failures, repairs
+        and cost changes, with one converged router against every mixture of old and new tables
+        at the others, and with all routers applying the rules; the three facts behind them are
+        also proved by an SMT solver for networks of any size.</li>
+      </ul>
+      <t>Not machine-proved: the Python text itself, the cost statements, <xref target="update"/>,
+      <xref target="tilfa"/> and the lists of <xref target="uloop"/> (tested only).  The module printed in <xref target="code"/> is
+      the tested one, reformatted to the line length of this document; the script
+      check_draft_listing.py among the ancillary files extracts it from this document and
+      confirms that it has the same syntax tree as the tested file, apart from documentation
+      strings.</t>
+      <t>A reader who wants to validate independently should also read rfc_reference: it defines
+      what "correct" means for all tests of the code, so an error in it would be shared by them
+      (the oracle of the exhaustive test is written separately).</t>
+    </section>
+
+    <section anchor="ops">
+      <name>Operational Considerations</name>
+      <ul>
+        <li>The procedure is local to a router.  Routers that use it interoperate with routers
+        that do not, since the alternates are the same.</li>
+        <li>Selection among several valid alternates remains a matter of local policy (<xref
+        target="RFC7916"/>).  As required there, the result is deterministic for a given topology:
+        ties are broken by router identifier.</li>
+        <li>Without the candidate limit of RFC 8102, a router may select tunnel endpoints that an
+        implementation with the limit would not consider.  The targeted LDP sessions or segment
+        identifiers needed for them are provisioned as for any remote LFA.</li>
+        <li>Memory: the state holds one label per router for the tree of S and one per row entry
+        and per settled router of each search; in the measurements this was 4.5 times less than
+        the SPF trees of S, its neighbors and the PQ nodes.  The optional tables of <xref
+        target="tables"/> multiply the stored data by about 9 on the measured topologies and
+        their construction time grows with the number of links and routers.</li>
+        <li>While the tables are being rebuilt after an event, a further event is handled by the
+        update procedure; the alternates in use are always those of a completed computation.</li>
+      </ul>
+    </section>
+
+    <section anchor="security">
+      <name>Security Considerations</name>
+      <t>This document specifies a computation and introduces no protocol element, message or
+      state shared between routers.  The security considerations of <xref target="RFC5286"/>,
+      <xref target="RFC7490"/>, <xref target="RFC8102"/> and <xref target="RFC9855"/> apply
+      unchanged to the alternates and repair paths that are computed.</t>
+      <t>An error in the computation of alternates can cause forwarding loops or black holes
+      during a failure, which is when they are hardest to diagnose.  This is the reason for the
+      validation material of <xref target="validate"/>; an implementation should be tested
+      against the reference implementation and the test vector, and can check any computed
+      alternate directly against the inequalities of the RFCs.</t>
+      <t>An attacker who can inject or modify link-state information can already influence
+      primary and backup paths.  The procedures here add one consideration: the work of an
+      update depends on how much of the state a change affects, and the optional tables are
+      rebuilt after every change, so frequent topology changes consume more computation than
+      with a stateless implementation.  The usual SPF throttling applies to these computations
+      as well.</t>
+    </section>
+
+    <section anchor="iana">
+      <name>IANA Considerations</name>
+      <t>This document has no IANA actions.</t>
+    </section>
+  </middle>
+  <back>
+    <references>
+      <name>References</name>
+      <references>
+        <name>Normative References</name>
+        <reference anchor="RFC5286" target="https://www.rfc-editor.org/info/rfc5286">
+          <front>
+            <title>Basic Specification for IP Fast Reroute: Loop-Free Alternates</title>
+            <author initials="A." surname="Atlas" role="editor"/>
+            <author initials="A." surname="Zinin" role="editor"/>
+            <date year="2008" month="September"/>
+          </front>
+          <seriesInfo name="RFC" value="5286"/>
+          <seriesInfo name="DOI" value="10.17487/RFC5286"/>
+        </reference>
+        <reference anchor="RFC7490" target="https://www.rfc-editor.org/info/rfc7490">
+          <front>
+            <title>Remote Loop-Free Alternate (LFA) Fast Reroute (FRR)</title>
+            <author initials="S." surname="Bryant"/>
+            <author initials="C." surname="Filsfils"/>
+            <author initials="S." surname="Previdi"/>
+            <author initials="M." surname="Shand"/>
+            <author initials="N." surname="So"/>
+            <date year="2015" month="April"/>
+          </front>
+          <seriesInfo name="RFC" value="7490"/>
+          <seriesInfo name="DOI" value="10.17487/RFC7490"/>
+        </reference>
+        <reference anchor="RFC8102" target="https://www.rfc-editor.org/info/rfc8102">
+          <front>
+            <title>Remote-LFA Node Protection and Manageability</title>
+            <author initials="P." surname="Sarkar" role="editor"/>
+            <author initials="S." surname="Hegde"/>
+            <author initials="C." surname="Bowers"/>
+            <author initials="H." surname="Gredler"/>
+            <author initials="S." surname="Litkowski"/>
+            <date year="2017" month="March"/>
+          </front>
+          <seriesInfo name="RFC" value="8102"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8102"/>
+        </reference>
+        <reference anchor="RFC9855" target="https://www.rfc-editor.org/info/rfc9855">
+          <front>
+            <title>Topology Independent Fast Reroute Using Segment Routing</title>
+            <author initials="A." surname="Bashandy"/>
+            <author initials="S." surname="Litkowski"/>
+            <author initials="C." surname="Filsfils"/>
+            <author initials="P." surname="Francois"/>
+            <author initials="B." surname="Decraene"/>
+            <author initials="D." surname="Voyer"/>
+            <date year="2025" month="October"/>
+          </front>
+          <seriesInfo name="RFC" value="9855"/>
+          <seriesInfo name="DOI" value="10.17487/RFC9855"/>
+        </reference>
+      </references>
+      <references>
+        <name>Informative References</name>
+        <reference anchor="RFC5715" target="https://www.rfc-editor.org/info/rfc5715">
+          <front>
+            <title>A Framework for Loop-Free Convergence</title>
+            <author initials="M." surname="Shand"/>
+            <author initials="S." surname="Bryant"/>
+            <date year="2010" month="January"/>
+          </front>
+          <seriesInfo name="RFC" value="5715"/>
+          <seriesInfo name="DOI" value="10.17487/RFC5715"/>
+        </reference>
+        <reference anchor="RFC8333" target="https://www.rfc-editor.org/info/rfc8333">
+          <front>
+            <title>Micro-loop Prevention by Introducing a Local Convergence Delay</title>
+            <author initials="S." surname="Litkowski"/>
+            <author initials="B." surname="Decraene"/>
+            <author initials="C." surname="Filsfils"/>
+            <author initials="P." surname="Francois"/>
+            <date year="2018" month="March"/>
+          </front>
+          <seriesInfo name="RFC" value="8333"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8333"/>
+        </reference>
+        <reference anchor="I-D.bashandy-rtgwg-segment-routing-uloop">
+          <front>
+            <title>Loop avoidance using Segment Routing</title>
+            <author initials="A." surname="Bashandy"/>
+            <author initials="C." surname="Filsfils"/>
+            <author initials="S." surname="Litkowski"/>
+            <author initials="B." surname="Decraene"/>
+            <author initials="P." surname="Francois"/>
+            <author initials="P." surname="Psenak"/>
+            <date year="2026" month="October"/>
+          </front>
+          <seriesInfo name="Internet-Draft" value="draft-bashandy-rtgwg-segment-routing-uloop-19"/>
+          <refcontent>Work in Progress</refcontent>
+        </reference>
+        <reference anchor="RFC7916" target="https://www.rfc-editor.org/info/rfc7916">
+          <front>
+            <title>Operational Management of Loop-Free Alternates</title>
+            <author initials="S." surname="Litkowski" role="editor"/>
+            <author initials="B." surname="Decraene"/>
+            <author initials="C." surname="Filsfils"/>
+            <author initials="K." surname="Raza"/>
+            <author initials="M." surname="Horneffer"/>
+            <author initials="P." surname="Sarkar"/>
+            <date year="2016" month="July"/>
+          </front>
+          <seriesInfo name="RFC" value="7916"/>
+          <seriesInfo name="DOI" value="10.17487/RFC7916"/>
+        </reference>
+        <reference anchor="RFC8405" target="https://www.rfc-editor.org/info/rfc8405">
+          <front>
+            <title>Shortest Path First (SPF) Back-Off Delay Algorithm for Link-State IGPs</title>
+            <author initials="B." surname="Decraene"/>
+            <author initials="S." surname="Litkowski"/>
+            <author initials="H." surname="Gredler"/>
+            <author initials="A." surname="Lindem"/>
+            <author initials="P." surname="Francois"/>
+            <author initials="C." surname="Bowers"/>
+            <date year="2018" month="June"/>
+          </front>
+          <seriesInfo name="RFC" value="8405"/>
+          <seriesInfo name="DOI" value="10.17487/RFC8405"/>
+        </reference>
+        <reference anchor="SLACK">
+          <front>
+            <title>A Slack Calculus for Loop-Free Alternates: Exact Fast-Reroute Computation,
+            Incremental Maintenance, TI-LFA and Lower Bounds</title>
+            <author initials="S." surname="Shrivastava"/>
+            <date year="2026" month="December"/>
+          </front>
+          <refcontent>Manuscript with ancillary files (code, measurements, formal proofs)</refcontent>
+        </reference>
+        <reference anchor="ARTIFACTS" target="https://github.com/saurabhshrivastava/loop-free-alternate">
+          <front>
+            <title>Loop-free alternates by slack calculus: reference code, formal proofs,
+            measurements and the script that reproduces them</title>
+            <author initials="S." surname="Shrivastava"/>
+            <date year="2026" month="December"/>
+          </front>
+          <refcontent>Source code repository</refcontent>
+        </reference>
+        <reference anchor="RR96">
+          <front>
+            <title>An Incremental Algorithm for a Generalization of the Shortest-Path Problem</title>
+            <author initials="G." surname="Ramalingam"/>
+            <author initials="T." surname="Reps"/>
+            <date year="1996"/>
+          </front>
+          <refcontent>Journal of Algorithms 21(2), pp. 267-305</refcontent>
+        </reference>
+      </references>
+    </references>
+    <section numbered="false">
+      <name>Acknowledgements</name>
+      <t>This document and the work it describes were produced with extensive use of an AI
+      system (Claude, Anthropic), which carried out derivations, software, experiments and
+      drafting under the author's direction.  The author is responsible for the content.</t>
+    </section>
+  </back>
+</rfc>

@@ -1,0 +1,5 @@
+.git
+.venv
+reproduced
+validation_log.txt
+**/__pycache__

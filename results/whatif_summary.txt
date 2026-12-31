@@ -1,0 +1,12 @@
+[geo] topologies 225 routers 1349 | failures tabulated 85214 (every link and every other router) | first run, SPF units per router: state 3.54, tables 70.5 (median 49.9, max 698); ratio tables/state mean 19.4
+[geo] table size / base size, mean over routers: output entries 8.66 (alternates only 10.41), state labels 8.91; max 65.9 / 56.9
+[geo] link failures 49558 | output entries to patch: mean 17.0 median 3 p90 45 max 1270; alternates only: mean 10.9 median 3; no change at all in 30.2% | state labels to patch: mean 16.1 median 5 | same event by the incremental routine: mean 1.15 SPF units
+[geo] node failures 35656 | output entries to patch: mean 23.8 median 6 p90 61 max 1048; alternates only: mean 14.5 median 3; no change at all in 0.0% | state labels to patch: mean 20.7 median 7 | same event by the incremental routine: mean 1.07 SPF units
+[geo] all failures 85214 | entries to patch: mean 19.8 median 6 p90 51 p99 228 max 1270; alternates only: mean 12.4; no change at all in 17.6% | state labels to patch: mean 18.0 | arc scans per failure: recomputation 415.7, update routine 109.5
+[geo] base output per router: 130 entries (71 alternates), state 100 labels
+[hop] topologies 225 routers 1349 | failures tabulated 85214 (every link and every other router) | first run, SPF units per router: state 3.48, tables 58.5 (median 39.9, max 694); ratio tables/state mean 16.3
+[hop] table size / base size, mean over routers: output entries 8.41 (alternates only 9.27), state labels 7.98; max 64.2 / 56.7
+[hop] link failures 49558 | output entries to patch: mean 16.7 median 3 p90 42 max 1270; alternates only: mean 11.1 median 3; no change at all in 30.6% | state labels to patch: mean 13.6 median 4 | same event by the incremental routine: mean 0.96 SPF units
+[hop] node failures 35656 | output entries to patch: mean 22.4 median 6 p90 54 max 1192; alternates only: mean 14.6 median 4; no change at all in 0.0% | state labels to patch: mean 17.7 median 6 | same event by the incremental routine: mean 0.88 SPF units
+[hop] all failures 85214 | entries to patch: mean 19.1 median 5 p90 46 p99 227 max 1270; alternates only: mean 12.6; no change at all in 17.8% | state labels to patch: mean 15.3 | arc scans per failure: recomputation 404.9, update routine 86.8
+[hop] base output per router: 128 entries (79 alternates), state 97 labels

@@ -1,0 +1,7 @@
+# Python packages used by reproduce.sh (versions used by the authors, Python 3.13).
+# The reference code and checks C1-C3, C5-C14 need none of them.
+numpy==2.5.3
+scipy==1.18.1
+networkx==3.7
+topohub==1.5.1
+z3-solver==5.5.0.0

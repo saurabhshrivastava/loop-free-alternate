@@ -1,0 +1,2 @@
+[geo] topologies 225 | label size per router: mean 4.1 entries, max 10.2 | local LFAs of one router: label operations / arc scans of SPF + sweep: mean 2.7, median 2.3, min 0.47 | after one link failure the labels of 30% of the routers change (labels rebuilt with the same hub order)
+[hop] topologies 225 | label size per router: mean 3.9 entries, max 9.6 | local LFAs of one router: label operations / arc scans of SPF + sweep: mean 3.0, median 2.6, min 0.45 | after one link failure the labels of 28% of the routers change (labels rebuilt with the same hub order)

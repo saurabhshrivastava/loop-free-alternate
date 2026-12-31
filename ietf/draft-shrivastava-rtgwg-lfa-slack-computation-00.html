@@ -1,0 +1,2795 @@
+<!DOCTYPE html>
+<html lang="en" class="Internet-Draft">
+<head>
+<meta charset="utf-8">
+<meta content="Common,Latin" name="scripts">
+<meta content="initial-scale=1.0" name="viewport">
+<title>Computing Loop-Free Alternates, Remote LFAs and TI-LFA Repair Paths from Slack Rows</title>
+<meta content="Saurabh Shrivastava" name="author">
+<meta content='
+       Loop-free alternates (RFC 5286), remote LFAs (RFC 7490), node-protecting remote LFAs
+      (RFC 8102) and TI-LFA repair paths (RFC 9855) are defined by inequalities between
+      shortest-path distances.  Evaluated as written, they need one shortest-path computation (SPF)
+      per neighbor and further ones per candidate tunnel endpoint or per destination, and the RFCs
+      do not say how to update the result after a topology change. 
+       This document describes a way to compute exactly the same alternates from one SPF at
+      the computing router, one "slack row" per neighbor, and one truncated search per failed next
+      hop.  It also describes how to keep this state up to date after a link or node change, how to
+      tabulate the reaction to every single failure in advance, how to derive TI-LFA repair
+      lists from the same state, and how to obtain segment lists that avoid micro-loops after
+      a link event.  It changes no protocol and no forwarding behavior.  A
+      reference implementation, a test vector and instructions for validating every claim are
+      included. 
+    ' name="description">
+<meta content="xml2rfc 3.35.0" name="generator">
+<meta content="IP fast reroute" name="keyword">
+<meta content="LFA" name="keyword">
+<meta content="remote LFA" name="keyword">
+<meta content="TI-LFA" name="keyword">
+<meta content="incremental SPF" name="keyword">
+<meta content="micro-loop" name="keyword">
+<meta content="draft-shrivastava-rtgwg-lfa-slack-computation-00" name="ietf.draft">
+<!-- Generator version information:
+  xml2rfc 3.35.0
+    Python 3.13.18
+    ConfigArgParse 1.10.2
+    google-i18n-address 3.1.1
+    intervaltree 3.2.1
+    Jinja2 3.1.6
+    lxml 6.1.3
+    natsort 8.4.0
+    platformdirs 4.16.0
+    pycountry 26.2.16
+    pypdf 6.21.4
+    PyYAML 6.0.3
+    requests 2.34.2
+    wcwidth 0.9.7
+-->
+<link href="draft-shrivastava-rtgwg-lfa-slack-computation-00.xml" rel="alternate" type="application/rfc+xml">
+<link href="#copyright" rel="license">
+<style type="text/css">/*
+
+  NOTE: Changes at the bottom of this file overrides some earlier settings.
+
+  Once the style has stabilized and has been adopted as an official RFC style,
+  this can be consolidated so that style settings occur only in one place, but
+  for now the contents of this file consists first of the initial CSS work as
+  provided to the RFC Formatter (xml2rfc) work, followed by itemized and
+  commented changes found necessary during the development of the v3
+  formatters.
+
+*/
+
+/* fonts */
+@import url('https://static.ietf.org/fonts/noto-sans/import.css'); /* Sans-serif */
+@import url('https://static.ietf.org/fonts/noto-serif/import.css'); /* Serif (print) */
+@import url('https://static.ietf.org/fonts/roboto-mono/import.css'); /* Monospace */
+
+:root {
+  --font-sans: 'Noto Sans', Arial, Helvetica, sans-serif;
+  --font-serif: 'Noto Serif', 'Times', 'Times New Roman', serif;
+  --font-mono: 'Roboto Mono', Courier, 'Courier New', monospace;
+}
+
+@viewport {
+  zoom: 1.0;
+}
+@-ms-viewport {
+  width: extend-to-zoom;
+  zoom: 1.0;
+}
+/* general and mobile first */
+html {
+}
+body {
+  max-width: 90%;
+  margin: 1.5em auto;
+  color: #222;
+  background-color: #fff;
+  font-size: 14px;
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  scroll-behavior: smooth;
+  overflow-wrap: break-word;
+}
+.ears {
+  display: none;
+}
+
+/* headings */
+#title, h1, h2, h3, h4, h5, h6 {
+  margin: 1em 0 0.5em;
+  font-weight: bold;
+  line-height: 1.3;
+}
+#title {
+  clear: both;
+  border-bottom: 1px solid #ddd;
+  margin: 0 0 0.5em 0;
+  padding: 1em 0 0.5em;
+}
+.author {
+  padding-bottom: 4px;
+}
+h1 {
+  font-size: 26px;
+  margin: 1em 0;
+}
+h2 {
+  font-size: 22px;
+  margin-top: -20px;  /* provide offset for in-page anchors */
+  padding-top: 33px;
+}
+h3 {
+  font-size: 18px;
+  margin-top: -36px;  /* provide offset for in-page anchors */
+  padding-top: 42px;
+}
+h4 {
+  font-size: 16px;
+  margin-top: -36px;  /* provide offset for in-page anchors */
+  padding-top: 42px;
+}
+h5, h6 {
+  font-size: 14px;
+}
+#n-copyright-notice {
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 1em;
+  margin-bottom: 1em;
+}
+/* general structure */
+p {
+  padding: 0;
+  margin: 0 0 1em 0;
+  text-align: left;
+}
+div, span {
+  position: relative;
+}
+div {
+  margin: 0;
+}
+.alignRight.art-text {
+  background-color: #f9f9f9;
+  border: 1px solid #eee;
+  border-radius: 3px;
+  padding: 1em 1em 0;
+  margin-bottom: 1.5em;
+}
+.alignRight.art-text pre {
+  padding: 0;
+}
+.alignRight {
+  margin: 1em 0;
+}
+.alignRight > *:first-child {
+  border: none;
+  margin: 0;
+  float: right;
+  clear: both;
+}
+.alignRight > *:nth-child(2) {
+  clear: both;
+  display: block;
+  border: none;
+}
+svg {
+  display: block;
+}
+@media print {
+  svg {
+    max-height: 850px;
+    max-width: 660px;
+  }
+}
+svg[font-family~="serif" i], svg [font-family~="serif" i] {
+  font-family: var(--font-serif);
+}
+svg[font-family~="sans-serif" i], svg [font-family~="sans-serif" i] {
+  font-family: var(--font-sans);
+}
+svg[font-family~="monospace" i], svg [font-family~="monospace" i] {
+  font-family: var(--font-mono);
+}
+.alignCenter.art-text {
+  background-color: #f9f9f9;
+  border: 1px solid #eee;
+  border-radius: 3px;
+  padding: 1em 1em 0;
+  margin-bottom: 1.5em;
+}
+.alignCenter.art-text pre {
+  padding: 0;
+}
+.alignCenter {
+  margin: 1em 0;
+}
+.alignCenter > *:first-child {
+  display: table;
+  border: none;
+  margin: 0 auto;
+}
+
+/* lists */
+ol, ul {
+  padding: 0;
+  margin: 0 0 1em 2em;
+}
+ol ol, ul ul, ol ul, ul ol {
+  margin-left: 1em;
+}
+li {
+  margin: 0 0 0.25em 0;
+}
+.ulCompact li {
+  margin: 0;
+}
+ul.empty, .ulEmpty {
+  list-style-type: none;
+}
+ul.empty li, .ulEmpty li {
+  margin-top: 0.5em;
+}
+ul.ulBare, li.ulBare {
+  margin-left: 0em !important;
+}
+ul.compact, .ulCompact,
+ol.compact, .olCompact {
+  line-height: 100%;
+  margin: 0 0 0 2em;
+}
+
+/* definition lists */
+dl {
+}
+dl > dt {
+  float: left;
+  margin-right: 1em;
+}
+/* 
+dl.nohang > dt {
+  float: none;
+}
+*/
+dl > dd {
+  margin-bottom: .8em;
+  min-height: 1.3em;
+}
+dl.compact > dd, .dlCompact > dd {
+  margin-bottom: 0em;
+}
+dl > dd > dl {
+  margin-top: 0.5em;
+  margin-bottom: 0em;
+}
+
+/* links */
+a {
+  text-decoration: none;
+}
+a[href] {
+  color: #22e; /* Arlen: WCAG 2019 */
+}
+a[href]:hover {
+  background-color: #f2f2f2;
+}
+figcaption a[href],
+a[href].selfRef {
+  color: #222;
+}
+/* XXX probably not this:
+a.selfRef:hover {
+  background-color: transparent;
+  cursor: default;
+} */
+
+/* Figures */
+tt, code, pre {
+  background-color: #f9f9f9;
+  font-family: var(--font-mono);
+}
+pre {
+  border: 1px solid #eee;
+  margin: 0;
+  padding: 1em;
+}
+img {
+  max-width: 100%;
+}
+figure {
+  margin: 0;
+}
+figure blockquote {
+  margin: 0.8em 0.4em 0.4em;
+}
+figcaption {
+  font-style: italic;
+  margin: 0 0 1em 0;
+}
+@media screen {
+  pre {
+    overflow-x: auto;
+    max-width: 100%;
+    max-width: calc(100% - 22px);
+  }
+}
+
+/* aside, blockquote */
+aside, blockquote {
+  margin-left: 0;
+  padding: 1.2em 2em;
+}
+blockquote {
+  background-color: #f9f9f9;
+  color: #111; /* Arlen: WCAG 2019 */
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  margin: 1em 0;
+}
+blockquote > *:last-child {
+  margin-bottom: 0;
+}
+cite {
+  display: block;
+  text-align: right;
+  font-style: italic;
+}
+.xref {
+  overflow-wrap: normal;
+}
+
+/* tables */
+table {
+  width: 100%;
+  margin: 0 0 1em;
+  border-collapse: collapse;
+  border: 1px solid #eee;
+}
+th, td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.5em 0.75em;
+}
+th {
+  text-align: left;
+  background-color: #e9e9e9;
+}
+tr:nth-child(2n+1) > td {
+  background-color: #f5f5f5;
+}
+table caption {
+  font-style: italic;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+}
+table p {
+  /* XXX to avoid bottom margin on table row signifiers. If paragraphs should
+     be allowed within tables more generally, it would be far better to select on a class. */
+  margin: 0;
+}
+sub,
+sup {
+ white-space: nowrap;
+}
+
+/* pilcrow */
+a.pilcrow {
+  color: #666; /* Arlen: AHDJ 2019 */
+  text-decoration: none;
+  visibility: hidden;
+  user-select: none;
+  -ms-user-select: none;
+  -o-user-select:none;
+  -moz-user-select: none;
+  -khtml-user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+@media screen {
+  aside:hover > a.pilcrow,
+  p:hover > a.pilcrow,
+  blockquote:hover > a.pilcrow,
+  div:hover > a.pilcrow,
+  li:hover > a.pilcrow,
+  pre:hover > a.pilcrow {
+    visibility: visible;
+  }
+  a.pilcrow:hover {
+    background-color: transparent;
+  }
+}
+
+/* misc */
+hr {
+  border: 0;
+  border-top: 1px solid #eee;
+}
+.bcp14 {
+  font-variant: small-caps;
+}
+
+.role {
+  font-variant: all-small-caps;
+}
+
+/* info block */
+#identifiers {
+  margin: 0;
+  font-size: 0.9em;
+}
+#identifiers dt {
+  width: 3em;
+  clear: left;
+}
+#identifiers dd {
+  float: left;
+  margin-bottom: 0;
+}
+/* Fix PDF info block run off issue */
+@media print {
+  #identifiers dd {
+    max-width: 100%;
+  }
+}
+#identifiers .authors .author {
+  display: inline-block;
+  margin-right: 1.5em;
+}
+#identifiers .authors .org {
+  font-style: italic;
+}
+
+/* The prepared/rendered info at the very bottom of the page */
+.docInfo {
+  color: #666; /* Arlen: WCAG 2019 */
+  font-size: 0.9em;
+  font-style: italic;
+  margin-top: 2em;
+}
+.docInfo .prepared {
+  float: left;
+}
+.docInfo .prepared {
+  float: right;
+}
+
+/* table of contents */
+#toc  {
+  padding: 0.75em 0 2em 0;
+  margin-bottom: 1em;
+}
+nav.toc ul {
+  margin: 0 0.5em 0 0;
+  padding: 0;
+  list-style: none;
+}
+nav.toc li {
+  line-height: 1.3em;
+  margin: 0.75em 0;
+  padding-left: 1.2em;
+  text-indent: -1.2em;
+}
+/* references */
+.references dt {
+  text-align: right;
+  font-weight: bold;
+  min-width: 7em;
+}
+.references dd {
+  margin-left: 8em;
+  overflow: auto;
+}
+
+.refInstance {
+  margin-bottom: 1.25em;
+}
+
+.refSubseries {
+  margin-bottom: 1.25em;
+}
+
+.references .ascii {
+  margin-bottom: 0.25em;
+}
+
+/* index */
+.index ul {
+  margin: 0 0 0 1em;
+  padding: 0;
+  list-style: none;
+}
+.index ul ul {
+  margin: 0;
+}
+.index li {
+  margin: 0;
+  text-indent: -2em;
+  padding-left: 2em;
+  padding-bottom: 5px;
+}
+.indexIndex {
+  margin: 0.5em 0 1em;
+}
+.index a {
+  font-weight: 700;
+}
+/* make the index two-column on all but the smallest screens */
+@media (min-width: 600px) {
+  .index ul {
+    -moz-column-count: 2;
+    -moz-column-gap: 20px;
+  }
+  .index ul ul {
+    -moz-column-count: 1;
+    -moz-column-gap: 0;
+  }
+}
+
+/* authors */
+address.vcard {
+  font-style: normal;
+  margin: 1em 0;
+}
+
+address.vcard .nameRole {
+  font-weight: 700;
+  margin-left: 0;
+}
+address.vcard .label {
+  font-family: var(--font-sans);
+  margin: 0.5em 0;
+}
+address.vcard .type {
+  display: none;
+}
+.alternative-contact {
+  margin: 1.5em 0 1em;
+}
+hr.addr {
+  border-top: 1px dashed;
+  margin: 0;
+  color: #ddd;
+  max-width: calc(100% - 16px);
+}
+
+/* temporary notes */
+.rfcEditorRemove::before {
+  position: absolute;
+  top: 0.2em;
+  right: 0.2em;
+  padding: 0.2em;
+  content: "The RFC Editor will remove this note";
+  color: #9e2a00; /* Arlen: WCAG 2019 */
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+}
+.rfcEditorRemove {
+  position: relative;
+  padding-top: 1.8em;
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+  border-radius: 3px;
+}
+.cref {
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+  padding: 2px 4px;
+}
+.crefSource {
+  font-style: italic;
+}
+/* alternative layout for smaller screens */
+@media screen and (max-width: 1023px) {
+  body {
+    padding-top: 2em;
+  }
+  #title {
+    padding: 1em 0;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  h2 {
+    font-size: 20px;
+    margin-top: -18px;  /* provide offset for in-page anchors */
+    padding-top: 38px;
+  }
+  #identifiers dd {
+    max-width: 60%;
+  }
+  #toc {
+    position: fixed;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    padding: 0;
+    margin: 0;
+    background-color: inherit;
+    border-bottom: 1px solid #ccc;
+  }
+  #toc h2 {
+    margin: -1px 0 0 0;
+    padding: 4px 0 4px 6px;
+    padding-right: 1em;
+    min-width: 190px;
+    font-size: 1.1em;
+    text-align: right;
+    background-color: #444;
+    color: white;
+    cursor: pointer;
+  }
+  #toc h2::before { /* css hamburger */
+    float: right;
+    position: relative;
+    width: 1em;
+    height: 1px;
+    left: -164px;
+    margin: 6px 0 0 0;
+    background: white none repeat scroll 0 0;
+    box-shadow: 0 4px 0 0 white, 0 8px 0 0 white;
+    content: "";
+  }
+  #toc nav {
+    display: none;
+    padding: 0.5em 1em 1em;
+    overflow: auto;
+    height: calc(100vh - 48px);
+    border-left: 1px solid #ddd;
+  }
+}
+
+/* alternative layout for wide screens */
+@media screen and (min-width: 1024px) {
+  body {
+    max-width: 724px;
+    margin: 42px auto;
+    padding-left: 1.5em;
+    padding-right: 29em;
+  }
+  #toc {
+    position: fixed;
+    top: 42px;
+    right: 42px;
+    width: 25%;
+    margin: 0;
+    padding: 0 1em;
+    z-index: 1;
+  }
+  #toc h2 {
+    border-top: none;
+    border-bottom: 1px solid #ddd;
+    font-size: 1em;
+    font-weight: normal;
+    margin: 0;
+    padding: 0.25em 1em 1em 0;
+  }
+  #toc nav {
+    display: block;
+    height: calc(90vh - 84px);
+    bottom: 0;
+    padding: 0.5em 0 0;
+    overflow: auto;
+  }
+  img { /* future proofing */
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+/* pagination */
+@media print {
+  body {
+    width: 100%;
+  }
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+  #n-copyright-notice {
+    border-bottom: none;
+  }
+  #toc, #n-introduction {
+    page-break-before: always;
+  }
+  #toc {
+    border-top: none;
+    padding-top: 0;
+  }
+  figure, pre {
+    page-break-inside: avoid;
+  }
+  figure {
+    overflow: scroll;
+  }
+  .breakable pre {
+    break-inside: auto;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    page-break-after: avoid;
+  }
+  h2+*, h3+*, h4+*, h5+*, h6+* {
+    page-break-before: avoid;
+  }
+  pre {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-size: 10pt;
+  }
+  table {
+    border: 1px solid #ddd;
+  }
+  td {
+    border-top: 1px solid #ddd;
+  }
+}
+
+/* This is commented out here, as the string-set: doesn't
+   pass W3C validation currently */
+/*
+.ears thead .left {
+  string-set: ears-top-left content();
+}
+
+.ears thead .center {
+  string-set: ears-top-center content();
+}
+
+.ears thead .right {
+  string-set: ears-top-right content();
+}
+
+.ears tfoot .left {
+  string-set: ears-bottom-left content();
+}
+
+.ears tfoot .center {
+  string-set: ears-bottom-center content();
+}
+
+.ears tfoot .right {
+  string-set: ears-bottom-right content();
+}
+*/
+
+@page :first {
+  padding-top: 0;
+  @top-left {
+    content: normal;
+    border: none;
+  }
+  @top-center {
+    content: normal;
+    border: none;
+  }
+  @top-right {
+    content: normal;
+    border: none;
+  }
+}
+
+@page {
+  size: A4;
+  margin-bottom: 45mm;
+  padding-top: 20px;
+  /* The following is commented out here, but set appropriately by in code, as
+     the content depends on the document */
+  /*
+  @top-left {
+    content: 'Internet-Draft';
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-left {
+    content: string(ears-top-left);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-center {
+    content: string(ears-top-center);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-right {
+    content: string(ears-top-right);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @bottom-left {
+    content: string(ears-bottom-left);
+    vertical-align: top;
+    border-top: solid 1px #ccc;
+  }
+  @bottom-center {
+    content: string(ears-bottom-center);
+    vertical-align: top;
+    border-top: solid 1px #ccc;
+  }
+  @bottom-right {
+      content: '[Page ' counter(page) ']';
+      vertical-align: top;
+      border-top: solid 1px #ccc;
+  }
+  */
+
+}
+
+/* Changes introduced to fix issues found during implementation */
+/* Make sure links are clickable even if overlapped by following H* */
+a {
+  z-index: 2;
+}
+/* Separate body from document info even without intervening H1 */
+section {
+  clear: both;
+}
+
+
+/* Top align author divs, to avoid names without organization dropping level with org names */
+.author {
+  vertical-align: top;
+}
+
+/* Leave room in document info to show Internet-Draft on one line */
+#identifiers dt {
+  width: 8em;
+}
+
+/* Don't waste quite as much whitespace between label and value in doc info */
+#identifiers dd {
+  margin-left: 1em;
+}
+
+/* Give floating toc a background color (needed when it's a div inside section */
+#toc {
+  background-color: white;
+}
+
+/* Make the collapsed ToC header render white on gray also when it's a link */
+@media screen and (max-width: 1023px) {
+  #toc h2 a,
+  #toc h2 a:link,
+  #toc h2 a:focus,
+  #toc h2 a:hover,
+  #toc a.toplink,
+  #toc a.toplink:hover {
+    color: white;
+    background-color: #444;
+    text-decoration: none;
+  }
+}
+
+/* Give the bottom of the ToC some whitespace */
+@media screen and (min-width: 1024px) {
+  #toc {
+    padding: 0 0 1em 1em;
+  }
+}
+
+/* Style section numbers with more space between number and title */
+.section-number {
+  padding-right: 0.5em;
+}
+
+/* prevent monospace from becoming overly large */
+tt, code, pre {
+  font-size: 95%;
+}
+
+/* Fix the height/width aspect for ascii art*/
+.sourcecode pre,
+.art-text pre {
+  line-height: 1.12;
+}
+
+
+/* Add styling for a link in the ToC that points to the top of the document */
+a.toplink {
+  float: right;
+  margin-right: 0.5em;
+}
+
+/* Fix the dl styling to match the RFC 7992 attributes */
+dl > dt,
+dl.dlParallel > dt {
+  float: left;
+  margin-right: 1em;
+}
+dl.dlNewline > dt {
+  float: none;
+}
+
+/* Provide styling for table cell text alignment */
+table td.text-left,
+table th.text-left {
+  text-align: left;
+}
+table td.text-center,
+table th.text-center {
+  text-align: center;
+}
+table td.text-right,
+table th.text-right {
+  text-align: right;
+}
+
+/* Make the alternative author contact information look less like just another
+   author, and group it closer with the primary author contact information */
+.alternative-contact {
+  margin: 0.5em 0 0.25em 0;
+}
+address .non-ascii {
+  margin: 0 0 0 2em;
+}
+
+/* With it being possible to set tables with alignment
+  left, center, and right, { width: 100%; } does not make sense */
+table {
+  width: auto;
+}
+
+/* Avoid reference text that sits in a block with very wide left margin,
+   because of a long floating dt label.*/
+.references dd {
+  overflow: visible;
+}
+
+/* Control caption placement */
+caption {
+  caption-side: bottom;
+}
+
+/* Limit the width of the author address vcard, so names in right-to-left
+   script don't end up on the other side of the page. */
+
+address.vcard {
+  max-width: 30em;
+  margin-right: auto;
+}
+
+/* For address alignment dependent on LTR or RTL scripts */
+address div.left {
+  text-align: left;
+}
+address div.right {
+  text-align: right;
+}
+
+/* Provide table alignment support.  We can't use the alignX classes above
+   since they do unwanted things with caption and other styling. */
+table.right {
+ margin-left: auto;
+ margin-right: 0;
+}
+table.center {
+ margin-left: auto;
+ margin-right: auto;
+}
+table.left {
+ margin-left: 0;
+ margin-right: auto;
+}
+
+/* Give the table caption label the same styling as the figcaption */
+caption a[href] {
+  color: #222;
+}
+
+@media print {
+  .toplink {
+    display: none;
+  }
+
+  /* avoid overwriting the top border line with the ToC header */
+  #toc {
+    padding-top: 1px;
+  }
+
+  /* Avoid page breaks inside dl and author address entries */
+  .vcard {
+    page-break-inside: avoid;
+  }
+
+}
+/* Tweak the bcp14 keyword presentation */
+.bcp14 {
+  font-variant: small-caps;
+  font-weight: bold;
+  font-size: 0.9em;
+}
+/* Tweak the invisible space above H* in order not to overlay links in text above */
+ h2 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 31px;
+ }
+ h3 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 24px;
+ }
+ h4 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 24px;
+ }
+/* Float artwork pilcrow to the right */
+@media screen {
+  .artwork a.pilcrow {
+    display: block;
+    line-height: 0.7;
+    margin-top: 0.15em;
+  }
+}
+/* Make pilcrows on dd visible */
+@media screen {
+  dd:hover > a.pilcrow {
+    visibility: visible;
+  }
+}
+/* Make the placement of figcaption match that of a table's caption
+   by removing the figure's added bottom margin */
+.alignLeft.art-text,
+.alignCenter.art-text,
+.alignRight.art-text {
+   margin-bottom: 0;
+}
+.alignLeft,
+.alignCenter,
+.alignRight {
+  margin: 1em 0 0 0;
+}
+/* In print, the pilcrow won't show on hover, so prevent it from taking up space,
+   possibly even requiring a new line */
+@media print {
+  a.pilcrow {
+    display: none;
+  }
+}
+/* Styling for the external metadata */
+div#external-metadata {
+  background-color: #eee;
+  padding: 0.5em;
+  margin-bottom: 0.5em;
+  display: none;
+}
+div#internal-metadata {
+  padding: 0.5em;                       /* to match the external-metadata padding */
+}
+/* Styling for title RFC Number */
+h1#rfcnum {
+  clear: both;
+  margin: 0 0 -1em;
+  padding: 1em 0 0 0;
+}
+/* Make .olPercent look the same as <ol><li> */
+dl.olPercent > dd {
+  margin-bottom: 0.25em;
+  min-height: initial;
+}
+/* Give aside some styling to set it apart */
+aside {
+  border-left: 1px solid #ddd;
+  margin: 1em 0 1em 2em;
+  padding: 0.2em 2em;
+}
+aside > dl,
+aside > ol,
+aside > ul,
+aside > table,
+aside > p {
+  margin-bottom: 0.5em;
+}
+/* Additional page break settings */
+@media print {
+  figcaption, table caption {
+    page-break-before: avoid;
+  }
+  table {
+    page-break-inside: avoid;
+  }
+}
+/* Font size adjustments for print */
+@media print {
+  body  { font-size: 10pt;      line-height: normal; max-width: 96%; }
+  h1    { font-size: 1.72em;    padding-top: 1.5em; } /* 1*1.2*1.2*1.2 */
+  h2    { font-size: 1.44em;    padding-top: 1.5em; } /* 1*1.2*1.2 */
+  h3    { font-size: 1.2em;     padding-top: 1.5em; } /* 1*1.2 */
+  h4    { font-size: 1em;       padding-top: 1.5em; }
+  h5, h6 { font-size: 1em;      margin: initial; padding: 0.5em 0 0.3em; }
+}
+/* Sourcecode margin in print, when there's no pilcrow */
+@media print {
+  .artwork,
+  .artwork > pre,
+  .sourcecode {
+    margin-bottom: 1em;
+  }
+}
+/* Avoid narrow tables forcing too narrow table captions, which may render badly */
+table {
+  min-width: 20em;
+}
+/* ol type a */
+ol.type-a { list-style-type: lower-alpha; }
+ol.type-A { list-style-type: upper-alpha; }
+ol.type-i { list-style-type: lower-roman; }
+ol.type-I { list-style-type: upper-roman; }
+/* Apply the print table and row borders in general, on request from the RPC,
+and increase the contrast between border and odd row background slightly */
+table {
+  border: 1px solid #ddd;
+}
+td {
+  border-top: 1px solid #ddd;
+}
+tr {
+  break-inside: avoid;
+}
+tr:nth-child(2n+1) > td {
+  background-color: #f8f8f8;
+}
+/* Use style rules to govern display of the TOC. */
+@media screen and (max-width: 1023px) {
+  #toc nav { display: none; }
+  #toc.active nav { display: block; }
+}
+/* Add support for keepWithNext */
+.keepWithNext {
+  break-after: avoid-page;
+  break-after: avoid-page;
+}
+/* Add support for keepWithPrevious */
+.keepWithPrevious {
+  break-before: avoid-page;
+}
+/* Change the approach to avoiding breaks inside artwork etc. */
+figure, pre, table, .artwork, .sourcecode  {
+  break-before: auto;
+  break-after: auto;
+}
+/* Avoid breaks between <dt> and <dd> */
+dl {
+  break-before: auto;
+  break-inside: auto;
+}
+dt {
+  break-before: auto;
+  break-after: avoid-page;
+}
+dd {
+  break-before: avoid-page;
+  break-after: auto;
+  orphans: 3;
+  widows: 3
+}
+span.break, dd.break {
+  margin-bottom: 0;
+  min-height: 0;
+  break-before: auto;
+  break-inside: auto;
+  break-after: auto;
+}
+/* Undo break-before ToC */
+@media print {
+  #toc {
+    break-before: auto;
+  }
+}
+/* Text in compact lists should not get extra bottom margin space,
+   since that would makes the list not compact */
+ul.compact p, .ulCompact p,
+ol.compact p, .olCompact p {
+ margin: 0;
+}
+/* But the list as a whole needs the extra space at the end */
+section ul.compact,
+section .ulCompact,
+section ol.compact,
+section .olCompact {
+  margin-bottom: 1em;                    /* same as p not within ul.compact etc. */
+}
+/* The tt and code background above interferes with for instance table cell
+   backgrounds.  Changed to something a bit more selective. */
+tt, code {
+  background-color: transparent;
+}
+p tt, p code, li tt, li code, dt tt, dt code {
+  background-color: #f8f8f8;
+}
+/* Tweak the pre margin -- 0px doesn't come out well */
+pre {
+   margin-top: 0.5px;
+}
+/* Tweak the compact list text */
+ul.compact, .ulCompact,
+ol.compact, .olCompact,
+dl.compact, .dlCompact {
+  line-height: normal;
+}
+/* Don't add top margin for nested lists */
+li > ul, li > ol, li > dl,
+dd > ul, dd > ol, dd > dl,
+dl > dd > dl {
+  margin-top: initial;
+}
+/* Elements that should not be rendered on the same line as a <dt> */
+/* This should match the element list in writer.text.TextWriter.render_dl() */
+dd > div.artwork:first-child,
+dd > aside:first-child,
+dd > blockquote:first-child,
+dd > figure:first-child,
+dd > ol:first-child,
+dd > div.sourcecode:first-child,
+dd > table:first-child,
+dd > ul:first-child {
+  clear: left;
+}
+/* fix for weird browser behaviour when <dd/> is empty */
+dt+dd:empty::before{
+  content: "\00a0";
+}
+/* Make paragraph spacing inside <li> smaller than in body text, to fit better within the list */
+li > p {
+  margin-bottom: 0.5em
+}
+/* Don't let p margin spill out from inside list items */
+li > p:last-of-type:only-child {
+  margin-bottom: 0;
+}
+</style>
+<link href="rfc-local.css" rel="stylesheet" type="text/css">
+<script type="application/javascript">async function addMetadata(){try{const e=document.styleSheets[0].cssRules;for(let t=0;t<e.length;t++)if(/#identifiers/.exec(e[t].selectorText)){const a=e[t].cssText.replace("#identifiers","#external-updates");document.styleSheets[0].insertRule(a,document.styleSheets[0].cssRules.length)}}catch(e){console.log(e)}const e=document.getElementById("external-metadata");if(e)try{var t,a="",o=function(e){const t=document.getElementsByTagName("meta");for(let a=0;a<t.length;a++)if(t[a].getAttribute("name")===e)return t[a].getAttribute("content");return""}("rfc.number");if(o){t="https://www.rfc-editor.org/rfc/rfc"+o+".json";try{const e=await fetch(t);a=await e.json()}catch(e){t=document.URL.indexOf("html")>=0?document.URL.replace(/html$/,"json"):document.URL+".json";const o=await fetch(t);a=await o.json()}}if(!a)return;e.style.display="block";const s="",d="https://datatracker.ietf.org/doc",n="https://datatracker.ietf.org/ipr/search",c="https://www.rfc-editor.org/info",l=a.doc_id.toLowerCase(),i=a.doc_id.slice(0,3).toLowerCase(),f=a.doc_id.slice(3).replace(/^0+/,""),u={status:"Status",obsoletes:"Obsoletes",obsoleted_by:"Obsoleted By",updates:"Updates",updated_by:"Updated By",see_also:"See Also",errata_url:"Errata"};let h="<dl style='overflow:hidden' id='external-updates'>";["status","obsoletes","obsoleted_by","updates","updated_by","see_also","errata_url"].forEach(e=>{if("status"==e){a[e]=a[e].toLowerCase();var t=a[e].split(" "),o=t.length,w="",p=1;for(let e=0;e<o;e++)p<o?w=w+r(t[e])+" ":w+=r(t[e]),p++;a[e]=w}else if("obsoletes"==e||"obsoleted_by"==e||"updates"==e||"updated_by"==e){var g,m="",b=1;g=a[e].length;for(let t=0;t<g;t++)a[e][t]&&(a[e][t]=String(a[e][t]).toLowerCase(),m=b<g?m+"<a href='"+s+"/rfc/".concat(a[e][t])+"'>"+a[e][t].slice(3)+"</a>, ":m+"<a href='"+s+"/rfc/".concat(a[e][t])+"'>"+a[e][t].slice(3)+"</a>",b++);a[e]=m}else if("see_also"==e){var y,L="",C=1;y=a[e].length;for(let t=0;t<y;t++)if(a[e][t]){a[e][t]=String(a[e][t]);var _=a[e][t].slice(0,3),v=a[e][t].slice(3).replace(/^0+/,"");L=C<y?"RFC"!=_?L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+_+" "+v+"</a>, ":L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+v+"</a>, ":"RFC"!=_?L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+_+" "+v+"</a>":L+"<a href='"+s+"/info/"+_.toLowerCase().concat(v.toLowerCase())+"'>"+v+"</a>",C++}a[e]=L}else if("errata_url"==e){var R="";R=a[e]?R+"<a href='"+a[e]+"'>Errata exist</a> | <a href='"+d+"/"+l+"'>Datatracker</a>| <a href='"+n+"/?"+i+"="+f+"&submit="+i+"'>IPR</a> | <a href='"+c+"/"+l+"'>Info page</a>":"<a href='"+d+"/"+l+"'>Datatracker</a> | <a href='"+n+"/?"+i+"="+f+"&submit="+i+"'>IPR</a> | <a href='"+c+"/"+l+"'>Info page</a>",a[e]=R}""!=a[e]?"Errata"==u[e]?h+=`<dt>More info:</dt><dd>${a[e]}</dd>`:h+=`<dt>${u[e]}:</dt><dd>${a[e]}</dd>`:"Errata"==u[e]&&(h+=`<dt>More info:</dt><dd>${a[e]}</dd>`)}),h+="</dl>",e.innerHTML=h}catch(e){console.log(e)}else console.log("Could not locate metadata <div> element");function r(e){return e.charAt(0).toUpperCase()+e.slice(1)}}window.removeEventListener("load",addMetadata),window.addEventListener("load",addMetadata);</script>
+</head>
+<body class="xml2rfc">
+<table class="ears">
+<thead><tr>
+<td class="left">Internet-Draft</td>
+<td class="center">LFA Computation from Slack Rows</td>
+<td class="right">December 2026</td>
+</tr></thead>
+<tfoot><tr>
+<td class="left">Shrivastava</td>
+<td class="center">Expires 4 July 2027</td>
+<td class="right">[Page]</td>
+</tr></tfoot>
+</table>
+<div id="external-metadata" class="document-information"></div>
+<div id="internal-metadata" class="document-information">
+<dl id="identifiers">
+<dt class="label-workgroup">Workgroup:</dt>
+<dd class="workgroup">Routing Area Working Group</dd>
+<dt class="label-internet-draft">Internet-Draft:</dt>
+<dd class="internet-draft">draft-shrivastava-rtgwg-lfa-slack-computation-00</dd>
+<dt class="label-published">Published:</dt>
+<dd class="published">
+<time datetime="2026-12-31" class="published">31 December 2026</time>
+    </dd>
+<dt class="label-intended-status">Intended Status:</dt>
+<dd class="intended-status">Informational</dd>
+<dt class="label-expires">Expires:</dt>
+<dd class="expires"><time datetime="2027-07-04">4 July 2027</time></dd>
+<dt class="label-authors">Author:</dt>
+<dd class="authors">
+<div class="author">
+      <div class="author-name">S. Shrivastava</div>
+</div>
+</dd>
+</dl>
+</div>
+<h1 id="title">Computing Loop-Free Alternates, Remote LFAs and TI-LFA Repair Paths from Slack Rows</h1>
+<section id="section-abstract">
+      <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
+<p id="section-abstract-1">Loop-free alternates (RFC 5286), remote LFAs (RFC 7490), node-protecting remote LFAs
+      (RFC 8102) and TI-LFA repair paths (RFC 9855) are defined by inequalities between
+      shortest-path distances.  Evaluated as written, they need one shortest-path computation (SPF)
+      per neighbor and further ones per candidate tunnel endpoint or per destination, and the RFCs
+      do not say how to update the result after a topology change.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+<p id="section-abstract-2">This document describes a way to compute exactly the same alternates from one SPF at
+      the computing router, one "slack row" per neighbor, and one truncated search per failed next
+      hop.  It also describes how to keep this state up to date after a link or node change, how to
+      tabulate the reaction to every single failure in advance, how to derive TI-LFA repair
+      lists from the same state, and how to obtain segment lists that avoid micro-loops after
+      a link event.  It changes no protocol and no forwarding behavior.  A
+      reference implementation, a test vector and instructions for validating every claim are
+      included.<a href="#section-abstract-2" class="pilcrow">¶</a></p>
+</section>
+<div id="status-of-memo">
+<section id="section-boilerplate.1">
+        <h2 id="name-status-of-this-memo">
+<a href="#name-status-of-this-memo" class="section-name selfRef">Status of This Memo</a>
+        </h2>
+<p id="section-boilerplate.1-1">
+        This Internet-Draft is submitted in full conformance with the
+        provisions of BCP 78 and BCP 79.<a href="#section-boilerplate.1-1" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-2">
+        Internet-Drafts are working documents of the Internet Engineering Task
+        Force (IETF). Note that other groups may also distribute working
+        documents as Internet-Drafts. The list of current Internet-Drafts is
+        at <span><a href="https://datatracker.ietf.org/drafts/current/">https://datatracker.ietf.org/drafts/current/</a></span>.<a href="#section-boilerplate.1-2" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-3">
+        Internet-Drafts are draft documents valid for a maximum of six months
+        and may be updated, replaced, or obsoleted by other documents at any
+        time. It is inappropriate to use Internet-Drafts as reference
+        material or to cite them other than as "work in progress."<a href="#section-boilerplate.1-3" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-4">
+        This Internet-Draft will expire on 4 July 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="copyright">
+<section id="section-boilerplate.2">
+        <h2 id="name-copyright-notice">
+<a href="#name-copyright-notice" class="section-name selfRef">Copyright Notice</a>
+        </h2>
+<p id="section-boilerplate.2-1">
+            Copyright (c) 2026 IETF Trust and the persons identified as the
+            document authors. All rights reserved.<a href="#section-boilerplate.2-1" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.2-2">
+            This document is subject to BCP 78 and the IETF Trust's Legal
+            Provisions Relating to IETF Documents
+            (<span><a href="https://trustee.ietf.org/license-info">https://trustee.ietf.org/license-info</a></span>) in effect on the date of
+            publication of this document. Please review these documents
+            carefully, as they describe your rights and restrictions with
+            respect to this document. Code Components extracted from this
+            document must include Revised BSD License text as described in
+            Section 4.e of the Trust Legal Provisions and are provided without
+            warranty as described in the Revised BSD License.<a href="#section-boilerplate.2-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="toc">
+<section id="section-toc.1">
+        <a href="#" onclick="scroll(0,0)" class="toplink">▲</a><h2 id="name-table-of-contents">
+<a href="#name-table-of-contents" class="section-name selfRef">Table of Contents</a>
+        </h2>
+<nav class="toc"><ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.1">
+            <p id="section-toc.1-1.1.1" class="keepWithNext"><a href="#section-1" class="auto internal xref">1</a>.  <a href="#name-introduction" class="internal xref">Introduction</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.1.2.1">
+                <p id="section-toc.1-1.1.2.1.1" class="keepWithNext"><a href="#section-1.1" class="auto internal xref">1.1</a>.  <a href="#name-summary-of-measured-results" class="internal xref">Summary of Measured Results</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.2">
+            <p id="section-toc.1-1.2.1" class="keepWithNext"><a href="#section-2" class="auto internal xref">2</a>.  <a href="#name-terminology-and-notation" class="internal xref">Terminology and Notation</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3">
+            <p id="section-toc.1-1.3.1"><a href="#section-3" class="auto internal xref">3</a>.  <a href="#name-the-rfc-conditions-in-terms" class="internal xref">The RFC Conditions in Terms of Slack</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.1">
+                <p id="section-toc.1-1.3.2.1.1"><a href="#section-3.1" class="auto internal xref">3.1</a>.  <a href="#name-distances-from-rows" class="internal xref">Distances from Rows</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.2">
+                <p id="section-toc.1-1.3.2.2.1"><a href="#section-3.2" class="auto internal xref">3.2</a>.  <a href="#name-local-alternates-rfc-5286" class="internal xref">Local Alternates (RFC 5286)</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.3">
+                <p id="section-toc.1-1.3.2.3.1"><a href="#section-3.3" class="auto internal xref">3.3</a>.  <a href="#name-p-space-q-space-and-pq-node" class="internal xref">P-space, Q-space and PQ Nodes (RFC 7490, RFC 8102)</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3.2.4">
+                <p id="section-toc.1-1.3.2.4.1"><a href="#section-3.4" class="auto internal xref">3.4</a>.  <a href="#name-the-path-from-a-pq-node-to-" class="internal xref">The Path from a PQ Node to the Destination (RFC 8102)</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4">
+            <p id="section-toc.1-1.4.1"><a href="#section-4" class="auto internal xref">4</a>.  <a href="#name-computing-the-alternates" class="internal xref">Computing the Alternates</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.1">
+                <p id="section-toc.1-1.4.2.1.1"><a href="#section-4.1" class="auto internal xref">4.1</a>.  <a href="#name-step-1-spf-at-s" class="internal xref">Step 1: SPF at S</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.2">
+                <p id="section-toc.1-1.4.2.2.1"><a href="#section-4.2" class="auto internal xref">4.2</a>.  <a href="#name-step-2-slack-rows" class="internal xref">Step 2: Slack Rows</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.3">
+                <p id="section-toc.1-1.4.2.3.1"><a href="#section-4.3" class="auto internal xref">4.3</a>.  <a href="#name-step-3-local-alternates" class="internal xref">Step 3: Local Alternates</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.4">
+                <p id="section-toc.1-1.4.2.4.1"><a href="#section-4.4" class="auto internal xref">4.4</a>.  <a href="#name-step-4-pq-sets" class="internal xref">Step 4: PQ Sets</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.5">
+                <p id="section-toc.1-1.4.2.5.1"><a href="#section-4.5" class="auto internal xref">4.5</a>.  <a href="#name-step-5-node-protecting-remo" class="internal xref">Step 5: Node-Protecting Remote Alternates</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.6">
+                <p id="section-toc.1-1.4.2.6.1"><a href="#section-4.6" class="auto internal xref">4.6</a>.  <a href="#name-which-alternate-is-returned" class="internal xref">Which Alternate Is Returned</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.7">
+                <p id="section-toc.1-1.4.2.7.1"><a href="#section-4.7" class="auto internal xref">4.7</a>.  <a href="#name-asymmetric-costs" class="internal xref">Asymmetric Costs</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5">
+            <p id="section-toc.1-1.5.1"><a href="#section-5" class="auto internal xref">5</a>.  <a href="#name-maintaining-the-state-after" class="internal xref">Maintaining the State after a Topology Change</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.1">
+                <p id="section-toc.1-1.5.2.1.1"><a href="#section-5.1" class="auto internal xref">5.1</a>.  <a href="#name-the-state-as-capped-labels" class="internal xref">The State as Capped Labels</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.2">
+                <p id="section-toc.1-1.5.2.2.1"><a href="#section-5.2" class="auto internal xref">5.2</a>.  <a href="#name-update-procedure-for-one-st" class="internal xref">Update Procedure for One Structure</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.3">
+                <p id="section-toc.1-1.5.2.3.1"><a href="#section-5.3" class="auto internal xref">5.3</a>.  <a href="#name-order-of-updates" class="internal xref">Order of Updates</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.4">
+                <p id="section-toc.1-1.5.2.4.1"><a href="#section-5.4" class="auto internal xref">5.4</a>.  <a href="#name-single-failure-tables-optio" class="internal xref">Single-Failure Tables (Optional)</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.5">
+                <p id="section-toc.1-1.5.2.5.1"><a href="#section-5.5" class="auto internal xref">5.5</a>.  <a href="#name-several-changes-at-once" class="internal xref">Several Changes at Once</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6">
+            <p id="section-toc.1-1.6.1"><a href="#section-6" class="auto internal xref">6</a>.  <a href="#name-ti-lfa-repair-paths-from-th" class="internal xref">TI-LFA Repair Paths from the Same State</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.1">
+                <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-post-convergence-distances" class="internal xref">Post-Convergence Distances</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.2">
+                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-p-space-and-q-space-tests-o" class="internal xref">P-Space and Q-Space Tests on the Post-Convergence Path</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.3">
+                <p id="section-toc.1-1.6.2.3.1"><a href="#section-6.3" class="auto internal xref">6.3</a>.  <a href="#name-link-protection-in-closed-f" class="internal xref">Link Protection in Closed Form</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.4">
+                <p id="section-toc.1-1.6.2.4.1"><a href="#section-6.4" class="auto internal xref">6.4</a>.  <a href="#name-keeping-the-post-convergenc" class="internal xref">Keeping the Post-Convergence Distances Up to Date</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.5">
+                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-links-of-s-that-fail-togeth" class="internal xref">Links of S That Fail Together</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.6">
+                <p id="section-toc.1-1.6.2.6.1"><a href="#section-6.6" class="auto internal xref">6.6</a>.  <a href="#name-link-protection-without-row" class="internal xref">Link Protection Without Rows</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7">
+            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-segment-lists-that-avoid-mi" class="internal xref">Segment Lists That Avoid Micro-Loops</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.1">
+                <p id="section-toc.1-1.7.2.1.1"><a href="#section-7.1" class="auto internal xref">7.1</a>.  <a href="#name-the-affected-routers" class="internal xref">The Affected Routers</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.2">
+                <p id="section-toc.1-1.7.2.2.1"><a href="#section-7.2" class="auto internal xref">7.2</a>.  <a href="#name-the-lists" class="internal xref">The Lists</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.3">
+                <p id="section-toc.1-1.7.2.3.1"><a href="#section-7.3" class="auto internal xref">7.3</a>.  <a href="#name-limits" class="internal xref">Limits</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8">
+            <p id="section-toc.1-1.8.1"><a href="#section-8" class="auto internal xref">8</a>.  <a href="#name-cost" class="internal xref">Cost</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.9">
+            <p id="section-toc.1-1.9.1"><a href="#section-9" class="auto internal xref">9</a>.  <a href="#name-reference-implementation" class="internal xref">Reference Implementation</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.10">
+            <p id="section-toc.1-1.10.1"><a href="#section-10" class="auto internal xref">10</a>. <a href="#name-test-vector" class="internal xref">Test Vector</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11">
+            <p id="section-toc.1-1.11.1"><a href="#section-11" class="auto internal xref">11</a>. <a href="#name-validating-this-document" class="internal xref">Validating This Document</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.12">
+            <p id="section-toc.1-1.12.1"><a href="#section-12" class="auto internal xref">12</a>. <a href="#name-operational-considerations" class="internal xref">Operational Considerations</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.13">
+            <p id="section-toc.1-1.13.1"><a href="#section-13" class="auto internal xref">13</a>. <a href="#name-security-considerations" class="internal xref">Security Considerations</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.14">
+            <p id="section-toc.1-1.14.1"><a href="#section-14" class="auto internal xref">14</a>. <a href="#name-iana-considerations" class="internal xref">IANA Considerations</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.15">
+            <p id="section-toc.1-1.15.1"><a href="#section-15" class="auto internal xref">15</a>. <a href="#name-references" class="internal xref">References</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.15.2.1">
+                <p id="section-toc.1-1.15.2.1.1"><a href="#section-15.1" class="auto internal xref">15.1</a>.  <a href="#name-normative-references" class="internal xref">Normative References</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.15.2.2">
+                <p id="section-toc.1-1.15.2.2.1"><a href="#section-15.2" class="auto internal xref">15.2</a>.  <a href="#name-informative-references" class="internal xref">Informative References</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.16">
+            <p id="section-toc.1-1.16.1"><a href="#appendix-A" class="auto internal xref"></a><a href="#name-acknowledgements" class="internal xref">Acknowledgements</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.17">
+            <p id="section-toc.1-1.17.1"><a href="#appendix-B" class="auto internal xref"></a><a href="#name-authors-address" class="internal xref">Author's Address</a></p>
+</li>
+        </ul>
+</nav>
+</section>
+</div>
+<div id="intro">
+<section id="section-1">
+      <h2 id="name-introduction">
+<a href="#section-1" class="section-number selfRef">1. </a><a href="#name-introduction" class="section-name selfRef">Introduction</a>
+      </h2>
+<p id="section-1-1">A router S that loses the link to its primary next hop E can continue to forward if it has
+      precomputed a repair path.  <span>[<a href="#RFC5286" class="cite xref">RFC5286</a>]</span> selects loop-free alternates (LFAs) among
+      the neighbors of S, <span>[<a href="#RFC7490" class="cite xref">RFC7490</a>]</span> adds tunnel endpoints (remote LFAs, "PQ nodes"),
+      <span>[<a href="#RFC8102" class="cite xref">RFC8102</a>]</span> adds node protection for remote LFAs, and <span>[<a href="#RFC9855" class="cite xref">RFC9855</a>]</span>
+      (TI-LFA) encodes the post-convergence path as a segment list.  All four are specified by
+      inequalities between shortest-path distances, and the text of each suggests the same way to
+      obtain those distances: additional SPF computations.<a href="#section-1-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-1-2.1">RFC 5286 uses the SPF "from the perspective of each neighbor".<a href="#section-1-2.1" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-1-2.2">RFC 7490 adds a reverse SPF per neighbor when costs are asymmetric.<a href="#section-1-2.2" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-1-2.3">RFC 8102 needs a forward SPF rooted at each candidate PQ node and, because of that cost,
+        asks implementations to limit the number of candidates (default 16, Section 2.3.4 of
+        <span>[<a href="#RFC8102" class="cite xref">RFC8102</a>]</span>), which can leave protectable destinations unprotected.<a href="#section-1-2.3" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-1-2.4">RFC 9855 needs the shortest-path tree after each failure and notes the cost of
+        computing a Q-space per destination (Section 4.3 of <span>[<a href="#RFC9855" class="cite xref">RFC9855</a>]</span>).<a href="#section-1-2.4" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-1-2.5">None of them describes an incremental computation after a single link or node
+        change.<a href="#section-1-2.5" class="pilcrow">¶</a>
+</li>
+      </ul>
+<p id="section-1-3">This document describes a computation that returns the same sets with less work.  It
+      rests on one observation: with h(v), the distance from S to v, as a potential, every
+      inequality above compares a "slack" with a threshold, and the slack of a neighbor N towards
+      a destination v is non-zero only for the destinations for which N is loop-free.  The
+      neighbor SPFs are therefore replaced by truncated searches that visit only those
+      destinations, and the per-PQ-node SPFs of RFC 8102 by one truncated multi-source search per
+      failed next hop.<a href="#section-1-3" class="pilcrow">¶</a></p>
+<p id="section-1-4">The document is Informational.  It specifies no protocol element, and a router that uses
+      it is indistinguishable on the wire from one that evaluates the RFC inequalities directly.
+      Its intended readers are implementers of IP fast reroute and people who want to audit such
+      an implementation.  Proofs, measurements and comparisons with other published methods are
+      in <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span>; this document is self-contained as far as the procedures are
+      concerned.<a href="#section-1-4" class="pilcrow">¶</a></p>
+<div id="results">
+<section id="section-1.1">
+        <h3 id="name-summary-of-measured-results">
+<a href="#section-1.1" class="section-number selfRef">1.1. </a><a href="#name-summary-of-measured-results" class="section-name selfRef">Summary of Measured Results</a>
+        </h3>
+<p id="section-1.1-1">The figures below are from <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span>.  They count arc scans (one scan is
+        one look at one link from one settled router; a full SPF scans every link in both
+        directions once, which is called one "SPF unit") in a Python prototype on 225 real
+        topologies with 5 to 200 routers.  They are not router benchmarks.<a href="#section-1.1-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-1.1-2.1">From scratch, per router: 16.9 SPF units for RFC 5286 + RFC 7490 + RFC 8102 without a
+          candidate limit, 10.7 with the limit of 16 (which loses protected destinations on
+          about 30% of the topologies), 3.5 for the procedure of <a href="#compute" class="auto internal xref">Section 4</a>, with
+          identical output.<a href="#section-1.1-2.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-1.1-2.2">After one link or router change: 1.0 to 1.6 SPF units for the update of <a href="#update" class="auto internal xref">Section 5</a>, against 2.1 to 4.1 when every SPF tree of the RFC procedure is
+          maintained by incremental SPF.  Most of this gain is in the node-protecting remote
+          part; for local LFAs alone the two are close.<a href="#section-1.1-2.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-1.1-2.3">With the tables of <a href="#tables" class="auto internal xref">Section 5.4</a>: about 20 table entries written per
+          failure on average (6 in the median), after a first run about 20 times longer.<a href="#section-1.1-2.3" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-1.1-2.4">TI-LFA (<a href="#tilfa" class="auto internal xref">Section 6</a>): about 6 SPF units per router for link and node
+          protection of all destinations.  Keeping the post-convergence distances up to date
+          (<a href="#tilfaupdate" class="auto internal xref">Section 6.4</a>) costs 0.9 to 1.4 SPF units per link failure or
+          repair.<a href="#section-1.1-2.4" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-1.1-2.5">Micro-loops (<a href="#uloop" class="auto internal xref">Section 7</a>): after a link failure or repair, 3.1 routers
+          per computing router need a segment list on average, and finding all lists costs
+          about a quarter of an SPF unit on top of the update of the tree of S.<a href="#section-1.1-2.5" class="pilcrow">¶</a>
+</li>
+        </ul>
+</section>
+</div>
+</section>
+</div>
+<div id="terms">
+<section id="section-2">
+      <h2 id="name-terminology-and-notation">
+<a href="#section-2" class="section-number selfRef">2. </a><a href="#name-terminology-and-notation" class="section-name selfRef">Terminology and Notation</a>
+      </h2>
+<p id="section-2-1">The network is a graph with positive integer link costs.  Unless stated otherwise costs
+      are symmetric (the cost of a link is the same in both directions); <a href="#asym" class="auto internal xref">Section 4.7</a>
+      covers the asymmetric case.<a href="#section-2-1" class="pilcrow">¶</a></p>
+<span class="break"></span><dl class="dlParallel" id="section-2-2">
+        <dt id="section-2-2.1">S</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.2">the computing router (the point of local repair).<a href="#section-2-2.2" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.3">N</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.4">a neighbor of S; k is the number of neighbors.<a href="#section-2-2.4" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.5">D</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.6">a destination.<a href="#section-2-2.6" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.7">E</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.8">a primary next hop of D, considered failed (or the far end of the failed
+        link S-E).<a href="#section-2-2.8" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.9">d(a,b)</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.10">shortest-path distance from a to b.<a href="#section-2-2.10" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.11">h(v)</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.12">d(S,v), the result of the SPF at S.<a href="#section-2-2.12" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.13">nh(D)</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.14">the set of primary next hops of D: the neighbors E with cost(S,E) +
+        d(E,D) = h(D).  It has several members under equal-cost multipath (ECMP).<a href="#section-2-2.14" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.15">slack(N,v)</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.16">d(N,S) + h(v) - d(N,v) for a neighbor N.  It is never negative, and
+        it is zero exactly when S lies on a shortest path from N to v.<a href="#section-2-2.16" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.17">slack row of N</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.18">the list of pairs (v, slack(N,v)) with slack(N,v) &gt; 0.<a href="#section-2-2.18" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.19">L(v)</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.20">the set of neighbors N with slack(N,v) &gt; 0.<a href="#section-2-2.20" class="pilcrow">¶</a>
+</dd>
+        <dd class="break"></dd>
+<dt id="section-2-2.21">SPF unit</dt>
+        <dd style="margin-left: 1.5em" id="section-2-2.22">the number of arc scans of one full SPF; used to state costs.<a href="#section-2-2.22" class="pilcrow">¶</a>
+</dd>
+      <dd class="break"></dd>
+</dl>
+</section>
+</div>
+<div id="slack">
+<section id="section-3">
+      <h2 id="name-the-rfc-conditions-in-terms">
+<a href="#section-3" class="section-number selfRef">3. </a><a href="#name-the-rfc-conditions-in-terms" class="section-name selfRef">The RFC Conditions in Terms of Slack</a>
+      </h2>
+<p id="section-3-1">The statements of this section are proved in <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span>; those marked (*)
+      are also machine-checked there (<a href="#validate" class="auto internal xref">Section 11</a>).<a href="#section-3-1" class="pilcrow">¶</a></p>
+<section id="section-3.1">
+        <h3 id="name-distances-from-rows">
+<a href="#section-3.1" class="section-number selfRef">3.1. </a><a href="#name-distances-from-rows" class="section-name selfRef">Distances from Rows</a>
+        </h3>
+<p id="section-3.1-1">For a neighbor N and any router v (*):<a href="#section-3.1-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-3.1-2">
+<pre>
+   d(N,v) = d(N,S) + h(v) - slack(N,v)
+</pre><a href="#section-3.1-2" class="pilcrow">¶</a>
+</div>
+<p id="section-3.1-3">so the SPF tree of a neighbor is the SPF tree of S shifted by a constant, corrected only
+        on the slack row of N.  With symmetric costs slack(N,v) is at most 2 * d(N,S).  Everything
+        that RFC 5286, RFC 7490 and RFC 8102 derive from neighbor SPFs can be derived from h and
+        the slack rows.<a href="#section-3.1-3" class="pilcrow">¶</a></p>
+</section>
+<div id="local">
+<section id="section-3.2">
+        <h3 id="name-local-alternates-rfc-5286">
+<a href="#section-3.2" class="section-number selfRef">3.2. </a><a href="#name-local-alternates-rfc-5286" class="section-name selfRef">Local Alternates (RFC 5286)</a>
+        </h3>
+<p id="section-3.2-1">For a destination D, a primary next hop E in nh(D) and a neighbor N other than E (*):<a href="#section-3.2-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-3.2-2">
+<pre>
+   Inequality 1 (loop-free)        slack(N,D) &gt; 0
+   Inequality 2 (downstream)       slack(N,D) &gt; d(N,S)
+   Inequality 3 (node-protecting)  slack(N,D) &gt; slack(N,E)
+</pre><a href="#section-3.2-2" class="pilcrow">¶</a>
+</div>
+<p id="section-3.2-3">The difference slack(N,D) - slack(N,E) is the margin of the node-protecting condition:
+        it equals d(N,E) + d(E,D) - d(N,D).<a href="#section-3.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="pq">
+<section id="section-3.3">
+        <h3 id="name-p-space-q-space-and-pq-node">
+<a href="#section-3.3" class="section-number selfRef">3.3. </a><a href="#name-p-space-q-space-and-pq-node" class="section-name selfRef">P-space, Q-space and PQ Nodes (RFC 7490, RFC 8102)</a>
+        </h3>
+<p id="section-3.3-1">With symmetric costs, for a protected link S-E and a candidate Y other than S and E
+        (*):<a href="#section-3.3-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-3.3-2.1">Y is in the Q-space of E if and only if E is in L(Y).<a href="#section-3.3-2.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.3-2.2">Y is in the extended P-space if and only if L(Y) contains a neighbor other than
+          E.<a href="#section-3.3-2.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.3-2.3">Hence Y is a (link-protecting) PQ node if and only if E is in L(Y) and L(Y) has at
+          least two members.<a href="#section-3.3-2.3" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-3.3-2.4">Y is in the node-protecting extended P-space of <span>[<a href="#RFC8102" class="cite xref">RFC8102</a>]</span> if and only
+          if some neighbor N other than E satisfies slack(N,Y) - slack(N,E) &gt; slack(E,Y) -
+          2 * h(E).  Only the neighbors in L(Y) need to be tried.<a href="#section-3.3-2.4" class="pilcrow">¶</a>
+</li>
+        </ul>
+</section>
+</div>
+<div id="ball">
+<section id="section-3.4">
+        <h3 id="name-the-path-from-a-pq-node-to-">
+<a href="#section-3.4" class="section-number selfRef">3.4. </a><a href="#name-the-path-from-a-pq-node-to-" class="section-name selfRef">The Path from a PQ Node to the Destination (RFC 8102)</a>
+        </h3>
+<p id="section-3.4-1">Section 2.3.2 of <span>[<a href="#RFC8102" class="cite xref">RFC8102</a>]</span> requires that the shortest paths from the PQ
+        node Y to the destination D avoid the failed next hop E, and Section 2.3.3 requires this
+        for every primary next hop when D has several.  Let H = nh(D) and define, for a candidate
+        Y,<a href="#section-3.4-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-3.4-2">
+<pre>
+   rho(Y) = 2 * h(Y) - max over E' in H of slack(E',Y)
+   dr(Y,D) = d(Y,D) + h(Y) - h(D)
+</pre><a href="#section-3.4-2" class="pilcrow">¶</a>
+</div>
+<p id="section-3.4-3">Then no shortest path from Y to D passes through any member of H if and only if
+        dr(Y,D) &lt; rho(Y), and rho(Y) - dr(Y,D) is the smallest margin over the members of H (*).
+        The quantity dr is the shortest-path distance when every link (u,v) is given the
+        "reduced" cost cost(u,v) + h(u) - h(v), which is never negative.  The destinations that Y
+        protects are therefore a ball around Y in the reduced costs, and one threshold per
+        candidate covers node protection and ECMP together.  rho(Y) needs only row entries:
+        slack(E',Y) is the entry of Y in the row of E'.<a href="#section-3.4-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="compute">
+<section id="section-4">
+      <h2 id="name-computing-the-alternates">
+<a href="#section-4" class="section-number selfRef">4. </a><a href="#name-computing-the-alternates" class="section-name selfRef">Computing the Alternates</a>
+      </h2>
+<section id="section-4.1">
+        <h3 id="name-step-1-spf-at-s">
+<a href="#section-4.1" class="section-number selfRef">4.1. </a><a href="#name-step-1-spf-at-s" class="section-name selfRef">Step 1: SPF at S</a>
+        </h3>
+<p id="section-4.1-1">Run the ordinary SPF at S.  It gives h(v) for every router and nh(D) for every
+        destination.<a href="#section-4.1-1" class="pilcrow">¶</a></p>
+</section>
+<div id="rows">
+<section id="section-4.2">
+        <h3 id="name-step-2-slack-rows">
+<a href="#section-4.2" class="section-number selfRef">4.2. </a><a href="#name-step-2-slack-rows" class="section-name selfRef">Step 2: Slack Rows</a>
+        </h3>
+<p id="section-4.2-1">The row of a neighbor N is obtained by a search from N in the reduced costs that
+        discards every label greater than or equal to 2 * h(N).  A router v settled with label x
+        has slack(N,v) = 2 * h(N) - x; routers that are not reached have slack zero.  The search
+        visits exactly the routers for which N is loop-free, and their links.<a href="#section-4.2-1" class="pilcrow">¶</a></p>
+<p id="section-4.2-2">The k searches can be run as one ("grouped sweep"): a queue entry is a pair (label,
+        router) carrying the set of neighbors that reach this router with this label, as a bit
+        mask; entries are processed in order of label and, among equal labels, in order of h.
+        Neighbors whose labels coincide then share the scan of the links.  With symmetric integer
+        costs of at most W, at most min(k, 2W) different labels meet at a router, which bounds the
+        work by that many SPF units.  The function grouped_sweep in <a href="#code" class="auto internal xref">Section 9</a> is this
+        procedure.<a href="#section-4.2-2" class="pilcrow">¶</a></p>
+<p id="section-4.2-3">For unit costs the rows follow from the breadth-first search of S and two passes of
+        bitwise OR over its levels; see <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span>.<a href="#section-4.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<section id="section-4.3">
+        <h3 id="name-step-3-local-alternates">
+<a href="#section-4.3" class="section-number selfRef">4.3. </a><a href="#name-step-3-local-alternates" class="section-name selfRef">Step 3: Local Alternates</a>
+        </h3>
+<p id="section-4.3-1">For every destination D and every E in nh(D), apply <a href="#local" class="auto internal xref">Section 3.2</a> to the
+        members of L(D).  All loop-free, downstream and node-protecting alternates are obtained,
+        with their margins, so that any selection policy (<span>[<a href="#RFC7916" class="cite xref">RFC7916</a>]</span>) can be
+        applied.<a href="#section-4.3-1" class="pilcrow">¶</a></p>
+</section>
+<section id="section-4.4">
+        <h3 id="name-step-4-pq-sets">
+<a href="#section-4.4" class="section-number selfRef">4.4. </a><a href="#name-step-4-pq-sets" class="section-name selfRef">Step 4: PQ Sets</a>
+        </h3>
+<p id="section-4.4-1">For every protected next hop E, apply <a href="#pq" class="auto internal xref">Section 3.3</a>.  No reverse SPF and no
+        further search is needed when costs are symmetric.<a href="#section-4.4-1" class="pilcrow">¶</a></p>
+</section>
+<div id="union">
+<section id="section-4.5">
+        <h3 id="name-step-5-node-protecting-remo">
+<a href="#section-4.5" class="section-number selfRef">4.5. </a><a href="#name-step-5-node-protecting-remo" class="section-name selfRef">Step 5: Node-Protecting Remote Alternates</a>
+        </h3>
+<p id="section-4.5-1">Group the destinations that still lack a node-protecting alternate by (E, H), where E is
+        the failed next hop and H = nh(D); without ECMP there is one group per next hop.  For one
+        group, let the candidates Y be the node-protecting PQ nodes of E, compute rho(Y) as in
+        <a href="#ball" class="auto internal xref">Section 3.4</a>, and let K be the largest rho(Y).  Run one search in the reduced
+        costs that starts from every candidate Y with initial label K - rho(Y), lets each label
+        carry the candidate it started from, and discards labels greater than or equal to K.<a href="#section-4.5-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-4.5-2.1">A destination D of the group has a node-protecting remote LFA if and only if it is
+          settled.<a href="#section-4.5-2.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-4.5-2.2">The candidate carried by its label is a valid tunnel endpoint for D.<a href="#section-4.5-2.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-4.5-2.3">K minus the label is the largest margin that any candidate achieves for D.<a href="#section-4.5-2.3" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="section-4.5-3">This replaces the SPF per PQ node of RFC 8102 by one truncated search per group, with
+        no limit on the number of candidates and no loss of coverage (*).  The function
+        union_of_balls in <a href="#code" class="auto internal xref">Section 9</a> is this search.<a href="#section-4.5-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="selection">
+<section id="section-4.6">
+        <h3 id="name-which-alternate-is-returned">
+<a href="#section-4.6" class="section-number selfRef">4.6. </a><a href="#name-which-alternate-is-returned" class="section-name selfRef">Which Alternate Is Returned</a>
+        </h3>
+<p id="section-4.6-1">The sets computed are those of the RFCs.  Where several alternates are valid, the RFCs
+        leave the choice to policy.  The searches above naturally return, for node-protecting
+        remote LFAs, the endpoint of largest margin (ties broken towards the smaller router
+        identifier), not the endpoint closest to S that <span>[<a href="#RFC7490" class="cite xref">RFC7490</a>]</span> suggests for
+        link protection.  For link-protecting PQ nodes the complete sets are available and the
+        closest member can be selected as usual.  An implementation that needs a different
+        preference among node-protecting endpoints can evaluate <a href="#ball" class="auto internal xref">Section 3.4</a> for its
+        preferred candidates in order; whether the closest valid endpoint of every destination
+        can be found in one search is an open question.<a href="#section-4.6-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="asym">
+<section id="section-4.7">
+        <h3 id="name-asymmetric-costs">
+<a href="#section-4.7" class="section-number selfRef">4.7. </a><a href="#name-asymmetric-costs" class="section-name selfRef">Asymmetric Costs</a>
+        </h3>
+<p id="section-4.7-1">With asymmetric costs, d(N,S) differs from h(N); the rows are computed with the radius
+        d(N,S) + h(N), which needs the reverse SPF of S.  The Q-space test of <a href="#pq" class="auto internal xref">Section 3.3</a>
+        needs the rows of the reversed graph (one more sweep).  <a href="#ball" class="auto internal xref">Section 3.4</a> and <a href="#union" class="auto internal xref">Section 4.5</a> hold unchanged.  The reference implementation, <a href="#update" class="auto internal xref">Section 5</a>
+        and <a href="#tilfa" class="auto internal xref">Section 6</a> assume symmetric costs.<a href="#section-4.7-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="update">
+<section id="section-5">
+      <h2 id="name-maintaining-the-state-after">
+<a href="#section-5" class="section-number selfRef">5. </a><a href="#name-maintaining-the-state-after" class="section-name selfRef">Maintaining the State after a Topology Change</a>
+      </h2>
+<section id="section-5.1">
+        <h3 id="name-the-state-as-capped-labels">
+<a href="#section-5.1" class="section-number selfRef">5.1. </a><a href="#name-the-state-as-capped-labels" class="section-name selfRef">The State as Capped Labels</a>
+        </h3>
+<p id="section-5.1-1">In original (not reduced) costs the state consists of three kinds of shortest-path
+        labels, each stored only below a per-router cap:<a href="#section-5.1-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-5.1-2">
+<pre>
+   structure     seeds (offset)       label of v      stored if
+   ------------  -------------------  --------------  -----------
+   tree of S     S (0)                h(v)            always
+   row of N      N (0)                d(N,v)          &lt; h(N)+h(v)
+   search (E,H)  Y (h(Y) - rho(Y))    min over Y of   &lt; h(v)
+                                      offset+d(Y,v)
+</pre><a href="#section-5.1-2" class="pilcrow">¶</a>
+</div>
+<p id="section-5.1-3">For the row, slack(N,v) = h(N) + h(v) - label.  For the search of a group, the margin of
+        a destination D is h(D) - label, and the label carries the identifier of its seed.<a href="#section-5.1-3" class="pilcrow">¶</a></p>
+</section>
+<div id="routine">
+<section id="section-5.2">
+        <h3 id="name-update-procedure-for-one-st">
+<a href="#section-5.2" class="section-number selfRef">5.2. </a><a href="#name-update-procedure-for-one-st" class="section-name selfRef">Update Procedure for One Structure</a>
+        </h3>
+<p id="section-5.2-1">After an event, some link costs, some caps and some seed offsets have changed.  The
+        following procedure, which is the dynamic shortest-path algorithm of <span>[<a href="#RR96" class="cite xref">RR96</a>]</span>
+        with the cap added, restores the labels:<a href="#section-5.2-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-5.2-2">
+          <li id="section-5.2-2.1">Find the labels that lost their support.  A stored label is supported if it is not
+          smaller than its own seed offset (for a seed), or not smaller than the label of a
+          stored, unmarked neighbor plus the cost of the link from that neighbor.  Starting from
+          the ends of links whose cost increased, from seeds whose offset increased and from
+          stored routers that are no longer below their cap, mark every stored router without
+          support and re-examine the stored neighbors of each router so marked.<a href="#section-5.2-2.1" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.2-2.2">Delete the marked labels.  For every marked router, every router whose cap changed
+          and that has a stored neighbor, every end of a link whose cost decreased and every
+          seed whose offset decreased, collect the best offer (label of a stored neighbor plus
+          link cost, or own offset) that is below its current label, or below its cap if it has
+          no label.<a href="#section-5.2-2.2" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.2-2.3">Run Dijkstra's algorithm from these offers, accepting an offer if it is below the
+          current label, or below the cap for a router without label.<a href="#section-5.2-2.3" class="pilcrow">¶</a>
+</li>
+        </ol>
+<p id="section-5.2-3">The work is proportional to the number of labels that change and their links (with
+        logarithmic queue cost), provided the support of a label is tracked by a counter as in
+        <span>[<a href="#RR96" class="cite xref">RR96</a>]</span>.<a href="#section-5.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<section id="section-5.3">
+        <h3 id="name-order-of-updates">
+<a href="#section-5.3" class="section-number selfRef">5.3. </a><a href="#name-order-of-updates" class="section-name selfRef">Order of Updates</a>
+        </h3>
+<ol start="1" type="1" class="normal type-1" id="section-5.3-1">
+          <li id="section-5.3-1.1">Update the tree of S.  This gives the routers whose h changed, hence whose caps
+          changed.<a href="#section-5.3-1.1" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.3-1.2">For every neighbor N: if N is new or h(N) changed, rebuild its row (<a href="#rows" class="auto internal xref">Section 4.2</a>); otherwise update the row.  A bit mask per router that records which
+          rows store it identifies, with one OR over the neighbors of each router whose h
+          changed, the rows that need to look at that router.<a href="#section-5.3-1.2" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.3-1.3">Re-derive Steps 3 and 4 of <a href="#compute" class="auto internal xref">Section 4</a> for the destinations whose
+          entries changed; this yields the groups, candidates and offsets of Step 5.<a href="#section-5.3-1.3" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.3-1.4">For every group: run a new search if the group is new, drop the search if the group
+          disappeared, otherwise update it.<a href="#section-5.3-1.4" class="pilcrow">¶</a>
+</li>
+        </ol>
+<p id="section-5.3-2">Outside the slack row of N, the SPF tree of N repeats every change of the tree of S.
+        An implementation that maintains full neighbor trees pays for these changes once per
+        neighbor; the rows do not store them.<a href="#section-5.3-2" class="pilcrow">¶</a></p>
+</section>
+<div id="tables">
+<section id="section-5.4">
+        <h3 id="name-single-failure-tables-optio">
+<a href="#section-5.4" class="section-number selfRef">5.4. </a><a href="#name-single-failure-tables-optio" class="section-name selfRef">Single-Failure Tables (Optional)</a>
+        </h3>
+<p id="section-5.4-1">Failures are rare and the topology is stable between them, so a router may spend more on
+        the first computation to make the reaction to a failure cheaper:<a href="#section-5.4-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-5.4-2">
+          <li id="section-5.4-2.1">After computing the state, for every link and every other router f: apply the
+          failure of f with <a href="#routine" class="auto internal xref">Section 5.2</a>, record the output entries and the labels
+          that change (old and new value), and undo the update.<a href="#section-5.4-2.1" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.4-2.2">When f fails, write the recorded new output entries.  No search is run.  When f
+          returns, write the old ones back.<a href="#section-5.4-2.2" class="pilcrow">¶</a>
+</li>
+          <li id="section-5.4-2.3">If another event arrives while f is down, write the recorded labels into the state
+          (again without a search), handle the event with <a href="#routine" class="auto internal xref">Section 5.2</a>, and rebuild
+          the tables for the new topology in the background.<a href="#section-5.4-2.3" class="pilcrow">¶</a>
+</li>
+        </ol>
+<p id="section-5.4-3">The reaction to a tabulated failure costs as many writes as there are output entries
+        that change, which no method can improve.  The alternates that protect against the next
+        failure are thus installed by a table patch.  The tables cover the failure of one link
+        or one router of the tabulated topology and its repair; simultaneous failures,
+        shared-risk groups and other changes are handled by the update procedure.<a href="#section-5.4-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="batch">
+<section id="section-5.5">
+        <h3 id="name-several-changes-at-once">
+<a href="#section-5.5" class="section-number selfRef">5.5. </a><a href="#name-several-changes-at-once" class="section-name selfRef">Several Changes at Once</a>
+        </h3>
+<p id="section-5.5-1">Link-state protocols delay the computation after an event so that the events of one
+        failure are handled together <span>[<a href="#RFC8405" class="cite xref">RFC8405</a>]</span>, and a router that fails or starts
+        changes all of its links.  The procedure of <a href="#routine" class="auto internal xref">Section 5.2</a> accepts any set of
+        changes: all changed links are given to one invocation.  A removed router is the removal
+        of its links; a new router is a router without labels that receives its first links.<a href="#section-5.5-1" class="pilcrow">¶</a></p>
+<p id="section-5.5-2">The state after the procedure consists of the capped labels of the new topology, and
+        these depend on the topology only.  Processing a set of changes in one invocation, one
+        change at a time in any order, or by a computation from scratch therefore yields the same
+        state and the same alternates.<a href="#section-5.5-2" class="pilcrow">¶</a></p>
+<p id="section-5.5-3">One invocation for the whole set usually costs less than one invocation per change
+        (in 90 to 98 percent of the measured cases).  For more
+        than a few simultaneous changes, a computation from scratch (<a href="#compute" class="auto internal xref">Section 4</a>) is
+        cheaper than an update: in the measurements of <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span> the update was
+        cheaper on average for 2 simultaneous changes but not for 4 with geographic costs, and for
+        8 but not for 16 with hop counts.  An implementation can abandon an update when its cost
+        reaches that of the last computation from scratch and recompute; the result is the
+        same and the cost is then bounded by two computations from scratch.<a href="#section-5.5-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="tilfa">
+<section id="section-6">
+      <h2 id="name-ti-lfa-repair-paths-from-th">
+<a href="#section-6" class="section-number selfRef">6. </a><a href="#name-ti-lfa-repair-paths-from-th" class="section-name selfRef">TI-LFA Repair Paths from the Same State</a>
+      </h2>
+<p id="section-6-1">This section applies to symmetric costs and to the failure X of a primary next hop E
+      (node protection) or of the link S-E (link protection).  Links of S that fail together
+      (local shared-risk groups) are treated in <a href="#srlg" class="auto internal xref">Section 6.5</a>; other shared-risk
+      groups are not covered.<a href="#section-6-1" class="pilcrow">¶</a></p>
+<section id="section-6.1">
+        <h3 id="name-post-convergence-distances">
+<a href="#section-6.1" class="section-number selfRef">6.1. </a><a href="#name-post-convergence-distances" class="section-name selfRef">Post-Convergence Distances</a>
+        </h3>
+<p id="section-6.1-1">When the link S-E fails, the routers whose distance from S changes are those whose only
+        primary next hop is E (the set T(E)).  When the node E fails, they are the routers all of
+        whose shortest paths from S contain E (the set A(E)); these sets are obtained for all E by
+        one pass over the routers in order of h, intersecting bit masks along shortest-path
+        predecessors.  In both cases the new distances are obtained by Dijkstra's algorithm
+        restricted to the affected set, started with the labels h(p) + cost(p,q) for the links
+        (p,q) that enter the affected set from unaffected routers.  The sets T(E) of different
+        next hops are disjoint, and so are the sets A(E), so all protected links together, and
+        all protected nodes together, cost about one SPF.<a href="#section-6.1-1" class="pilcrow">¶</a></p>
+</section>
+<section id="section-6.2">
+        <h3 id="name-p-space-and-q-space-tests-o">
+<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-p-space-and-q-space-tests-o" class="section-name selfRef">P-Space and Q-Space Tests on the Post-Convergence Path</a>
+        </h3>
+<p id="section-6.2-1">Let new(v) be the distance from S after the failure, N1 the first hop of the
+        post-convergence path to D, and x, y routers on that path.  With the definitions of
+        Section 4 of <span>[<a href="#RFC9855" class="cite xref">RFC9855</a>]</span>:<a href="#section-6.2-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-6.2-2">
+<pre>
+   x is in Q(D,X)   iff  new(D) - new(x) &lt; via(x,D)
+       link S-E:  via(x,D) = h(x) + h(D)
+       node E:    via(x,D) = d(E,x) + d(E,D)
+
+   y is in P(N1,X)
+       link S-E:  iff  slack(N1,y) &gt; 0
+       node E:    iff  d(N1,y) &lt; d(N1,E) + d(E,y)
+</pre><a href="#section-6.2-2" class="pilcrow">¶</a>
+</div>
+<p id="section-6.2-3">All distances from N1 and E are read from their rows (<a href="#slack" class="auto internal xref">Section 3</a>).  No SPF is
+        run from a neighbor, from a destination or on a changed topology.  The segment list then
+        follows Section 5 of <span>[<a href="#RFC9855" class="cite xref">RFC9855</a>]</span> from the last P node and the first Q node of
+        the path.<a href="#section-6.2-3" class="pilcrow">¶</a></p>
+</section>
+<section id="section-6.3">
+        <h3 id="name-link-protection-in-closed-f">
+<a href="#section-6.3" class="section-number selfRef">6.3. </a><a href="#name-link-protection-in-closed-f" class="section-name selfRef">Link Protection in Closed Form</a>
+        </h3>
+<p id="section-6.3-1">For a destination D in T(E), let (p,q) be the link on which the post-convergence path
+        enters T(E), and let delta = new(D) - h(D).  Then the repair list is<a href="#section-6.3-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-6.3-2.1">empty, if p = S or 2 * h(N1) &gt; delta (the first hop is a loop-free alternate);<a href="#section-6.3-2.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-6.3-2.2">one node segment, if 2 * h(p) &gt; delta (to p) or slack(N1,q) &gt; 0 (to q);<a href="#section-6.3-2.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-6.3-2.3">otherwise the node segment of p followed by the adjacency segment from p to q.<a href="#section-6.3-2.3" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="section-6.3-3">The local search only has to carry the entry link and the first hop with each label; no
+        path is walked.  That two segments suffice for link protection with symmetric costs is
+        well known; the closed form states which case applies.<a href="#section-6.3-3" class="pilcrow">¶</a></p>
+</section>
+<div id="tilfaupdate">
+<section id="section-6.4">
+        <h3 id="name-keeping-the-post-convergenc">
+<a href="#section-6.4" class="section-number selfRef">6.4. </a><a href="#name-keeping-the-post-convergenc" class="section-name selfRef">Keeping the Post-Convergence Distances Up to Date</a>
+        </h3>
+<p id="section-6.4-1">The searches above need not be repeated after a topology change.  Give every router v
+        at most one class per protection mode: for link protection the next hop E with
+        nh(v) = {E}; for node protection the primary next hop E, other than v, with
+        nh(E) = nh(v).  A class of the second kind contains A(E) and is read from the next-hop
+        sets, so the pass with bit masks is not needed.  The label of v is its distance from S
+        after the failure that its class stands for, together with the link on which the new
+        path enters the class.  It satisfies<a href="#section-6.4-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-6.4-2">
+<pre>
+   label(v) = minimum, over the links (u,v) that are not part of
+              the failed element, of
+                 label(u) + cost(u,v)   if u is in the class of v
+                 h(u) + cost(u,v)       otherwise; entry link (u,v)
+</pre><a href="#section-6.4-2" class="pilcrow">¶</a>
+</div>
+<p id="section-6.4-3">This is a shortest-path computation from a virtual source, so the procedure of <a href="#update" class="auto internal xref">Section 5</a> applies to it unchanged.  A label loses its support when a link cost
+        rises, when h(u) rises for the router u outside the class that the label came from, or
+        when a router on its path leaves the class; offers arise where a cost or h(u) falls or
+        where a router joins or leaves a class.  The state is one label per router and protection
+        mode, whatever the number of protected links and nodes.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
+<p id="section-6.4-4">The cost of an update is proportional to the routers whose h or class changed, with
+        their links, plus the labels that change.  After the failure of b links chosen at random,
+        the expected number of labels that change is at most b * n * L * (L + 1) / m per mode,
+        where L bounds the number of links on the shortest paths from S to any one router, before
+        or after a protected failure; this does not grow with the size of the network.  The closed
+        form above is then evaluated again for the destinations whose label changed, and the path
+        walk for node protection for the destinations of the classes in which a label
+        changed.<a href="#section-6.4-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="srlg">
+<section id="section-6.5">
+        <h3 id="name-links-of-s-that-fail-togeth">
+<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-links-of-s-that-fail-togeth" class="section-name selfRef">Links of S That Fail Together</a>
+        </h3>
+<p id="section-6.5-1">RFC 9855 also protects a local shared-risk group: links of S that are assumed to
+        fail together.  Let G be the set of neighbors at the far ends of these links and X the
+        failure of all of them.  The computation is that of link protection, with two
+        changes.<a href="#section-6.5-1" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-6.5-2.1">The routers whose distance from S changes are the routers v for which nh(v) is
+          not empty and lies inside G.  The search is restricted to this set, and no link from
+          S into G is used as an entering link.<a href="#section-6.5-2.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-6.5-2.2">The closed form does not apply.  The path is followed as for node protection,
+          with the two tests of link protection: x is in Q(D,X) iff
+          new(D) - new(x) &lt; h(x) + h(D), and y is in P(N1,X) iff slack(N1,y) &gt; 0.<a href="#section-6.5-2.2" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="section-6.5-3">Both tests hold because every path through a failed link passes through S.  Groups
+        that have no link in common affect disjoint sets of routers, so the searches for all
+        groups of S together cost about one SPF, where an evaluation as written needs one SPF
+        per group.  In the procedure of <a href="#tilfaupdate" class="auto internal xref">Section 6.4</a> the class of v for this
+        mode is the group that contains nh(v), and the state is again one label per router.  A
+        router of the affected set that lies on the new path is not always in the Q-space of
+        the destination, so a list can need more than two segments.<a href="#section-6.5-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="norows">
+<section id="section-6.6">
+        <h3 id="name-link-protection-without-row">
+<a href="#section-6.6" class="section-number selfRef">6.6. </a><a href="#name-link-protection-without-row" class="section-name selfRef">Link Protection Without Rows</a>
+        </h3>
+<p id="section-6.6-1">A router that computes TI-LFA link protection and nothing else does not need the
+        rows.  The sets of affected routers are read from the next-hop sets of the SPF at S;
+        the search and the Q test of link protection use h and the new distances only; and
+        the P node is taken among the routers outside the affected set, which S reaches
+        without the link.  A repair then needs at most two segments: none if the first hop of
+        the new path is in the Q-space of the destination; one node segment if the last
+        router of the new path outside the affected set is; and otherwise that node segment
+        followed by the adjacency segment of the link by which the path enters the affected
+        set.  The cost is one SPF plus the searches, at most three SPF units for all links of
+        S whatever its degree, where a computation with one SPF per protected link costs
+        k + 1.  The new distances and the Q nodes are those of the computation with rows.
+        The list can have two segments where the rows find one: on the measured topologies
+        with geographic costs this happens for 4.7% of the repairs against 0.9%.<a href="#section-6.6-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="uloop">
+<section id="section-7">
+      <h2 id="name-segment-lists-that-avoid-mi">
+<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-segment-lists-that-avoid-mi" class="section-name selfRef">Segment Lists That Avoid Micro-Loops</a>
+      </h2>
+<p id="section-7-1">While the routers of a network install their new tables after a topology change, a
+      packet can loop between a router that still forwards along the old shortest paths and one
+      that already uses the new ones <span>[<a href="#RFC5715" class="cite xref">RFC5715</a>]</span>.  TI-LFA does not prevent such
+      loops at routers other than the point of local repair, and the local delay of <span>[<a href="#RFC8333" class="cite xref">RFC8333</a>]</span> removes only those next to a failed link.  <span>[<a href="#I-D.bashandy-rtgwg-segment-routing-uloop" class="cite xref">I-D.bashandy-rtgwg-segment-routing-uloop</a>]</span> lets a converged router send its
+      traffic along the new shortest path with an explicit segment list for a limited time, and
+      leaves the computation of the list open.  This section gives the lists for one link
+      event (failure, repair or cost change) in a network with symmetric costs.  They are read
+      off the update of <a href="#update" class="auto internal xref">Section 5</a>; no SPF is run from the link or from a
+      destination.<a href="#section-7-1" class="pilcrow">¶</a></p>
+<section id="section-7.1">
+        <h3 id="name-the-affected-routers">
+<a href="#section-7.1" class="section-number selfRef">7.1. </a><a href="#name-the-affected-routers" class="section-name selfRef">The Affected Routers</a>
+        </h3>
+<p id="section-7.1-1">Let c be the topology, before or after the event, in which the link costs less (for
+        a failure the one before, for a repair the one after), h_c and d_c the distances in c,
+        a the end of the link nearer to S in c and b the other end.  h' is the distance from S
+        after the event.  M is the set of routers that have the link on at least one shortest
+        path from S in c.  It is found by following, from b, the links (u,v) with
+        h_c(u) + cost(u,v) = h_c(v), provided that h_c(a) + cost(a,b) = h_c(b); otherwise M is
+        empty.  Without equal-cost paths M is the set of routers whose distance from S
+        changes.<a href="#section-7.1-1" class="pilcrow">¶</a></p>
+<p id="section-7.1-2">Call a pair of routers (x,t) "clear" if no shortest path from x to t in c uses the
+        link.  All routers on the shortest paths of a clear pair forward a packet for t alike
+        with their old and with their new tables.  Three facts make the computation cheap:<a href="#section-7.1-2" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-7.1-3.1">(S,t) is clear exactly if t is outside M.<a href="#section-7.1-3.1" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-7.1-3.2">(x,t) is clear whenever x and t are both in M.<a href="#section-7.1-3.2" class="pilcrow">¶</a>
+</li>
+          <li class="normal" id="section-7.1-3.3">For t in M and a neighbor N of S, (N,t) is clear exactly if
+          slack(N,t) &gt; slack(N,a), with the slack of <a href="#terms" class="auto internal xref">Section 2</a> taken in c.<a href="#section-7.1-3.3" class="pilcrow">¶</a>
+</li>
+        </ul>
+<p id="section-7.1-4">The second fact needs symmetric costs.<a href="#section-7.1-4" class="pilcrow">¶</a></p>
+</section>
+<div id="ulooprule">
+<section id="section-7.2">
+        <h3 id="name-the-lists">
+<a href="#section-7.2" class="section-number selfRef">7.2. </a><a href="#name-the-lists" class="section-name selfRef">The Lists</a>
+        </h3>
+<p id="section-7.2-1">Destinations outside M keep their next hops and need no list.  For D in M, follow
+        the links (u,v) with h'(u) + cost(u,v) = h'(v) backwards from D, moving to a router
+        outside M as soon as there is one; let (p,q) be the last link, with p outside M and q
+        in M.  The first rule that applies gives the list:<a href="#section-7.2-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-7.2-2">
+<pre>
+   1. p = S:  no segment, next hop q.
+   2. A next hop N1 of D after the event has
+      slack(N1,D) &gt; slack(N1,a) in c:  no segment, next hop N1.
+   3. low + h_c(D) - h_c(a) &gt; h'(D) - h'(p):  node segment of p.
+      Here low is the largest of |h_c(p) - h_c(a)| and
+      |d_c(N,p) - d_c(N,a)| over the neighbors N of S.
+   4. Otherwise:  node segment of p, adjacency segment p -&gt; q.
+</pre><a href="#section-7.2-2" class="pilcrow">¶</a>
+</div>
+<p id="section-7.2-3">In every case the packet travels along a shortest path of the new topology, whatever
+        mixture of old and new tables the other routers use.  This also holds when every router
+        that has converged applies the same rules: a router on the path of a list finds the
+        active segment outside its own set M and forwards by its table, so no list is put on
+        top of another.  Rule 2 is an exact test.  Rule 3 is sufficient; with the true distance
+        d_c(p,a) in place of low it is exact.  When the link is cheaper before the event, the
+        slacks of rule 2 are those before the event, so the update keeps the previous value of
+        each label that it changes until the lists are computed.<a href="#section-7.2-3" class="pilcrow">¶</a></p>
+<p id="section-7.2-4">The cost is that of visiting the routers of M and their links, plus one comparison
+        per neighbor of S for each router of M.  For a failed link chosen at random the expected
+        number of routers in M is at most n * L / m, with L as in <a href="#tilfaupdate" class="auto internal xref">Section 6.4</a>.
+        On the measured topologies M had 3.1 routers on average.  After a failure, 28% of the
+        destinations in M needed no segment, 63% one and 9% two; after a repair 22%, 1% and
+        77%, because the new paths run over the repaired link.  Without lists, a loop was
+        possible for 18% of the destinations in M after a failure and for 43% after a
+        repair.<a href="#section-7.2-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<section id="section-7.3">
+        <h3 id="name-limits">
+<a href="#section-7.3" class="section-number selfRef">7.3. </a><a href="#name-limits" class="section-name selfRef">Limits</a>
+        </h3>
+<p id="section-7.3-1">The rules cover one link event in a network with symmetric costs.  Router events,
+        shared-risk groups and several simultaneous events are not covered.  The time for which
+        the lists are used, and the behavior at the point of failure, are those of <span>[<a href="#I-D.bashandy-rtgwg-segment-routing-uloop" class="cite xref">I-D.bashandy-rtgwg-segment-routing-uloop</a>]</span>.  An adjacency segment over a
+        repaired link assumes that the router at its tail forwards on it as soon as it
+        advertises the link.  The list of rule 4 for a link failure is the known form; what
+        this section adds is its derivation from the update, the cases of repair and cost
+        change, the treatment of equal-cost paths, and rules 2 and 3.<a href="#section-7.3-1" class="pilcrow">¶</a></p>
+</section>
+</section>
+</div>
+<div id="cost">
+<section id="section-8">
+      <h2 id="name-cost">
+<a href="#section-8" class="section-number selfRef">8. </a><a href="#name-cost" class="section-name selfRef">Cost</a>
+      </h2>
+<p id="section-8-1">Notation: T is the cost of one SPF, k the number of neighbors, p the number of PQ nodes
+      evaluated, c the number of groups of <a href="#union" class="auto internal xref">Section 4.5</a> (at most k without ECMP).<a href="#section-8-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-8-2">
+<pre>
+   Procedure                               Searches
+   --------------------------------------  --------------------------
+   RFC 5286 + RFC 7490 as written          (1 + k) T
+   + RFC 8102 as written                   (1 + k + p) T
+   + RFC 8102 with the limit of 16         (1 + k + min(p, 16 c)) T
+   This document, Steps 1 to 5             T + rows + c truncated
+                                           searches  (at most
+                                           (1 + min(k, 2W) + c) T)
+</pre><a href="#section-8-2" class="pilcrow">¶</a>
+</div>
+<p id="section-8-3">The arithmetic of <a href="#pq" class="auto internal xref">Section 3.3</a> (of the order of k * k * n operations) is common
+      to all exact procedures for remote LFAs.  In the worst case the rows cost k SPF units, as
+      in RFC 5286; <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span> shows, under a standard complexity hypothesis, that no
+      procedure can compute the complete alternate sets of a router substantially faster than
+      that, so the gain for local LFAs is a constant factor, while the gain for RFC 8102 (c
+      searches instead of p) is structural.<a href="#section-8-3" class="pilcrow">¶</a></p>
+<p id="section-8-4">After one topology change, the update of <a href="#update" class="auto internal xref">Section 5</a> costs in proportion
+      to the labels that change; with the tables of <a href="#tables" class="auto internal xref">Section 5.4</a> the reaction to a
+      single failure costs the number of output entries that change.<a href="#section-8-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="code">
+<section id="section-9">
+      <h2 id="name-reference-implementation">
+<a href="#section-9" class="section-number selfRef">9. </a><a href="#name-reference-implementation" class="section-name selfRef">Reference Implementation</a>
+      </h2>
+<p id="section-9-1">The following Python module needs only the standard library.  The function
+      rfc_reference evaluates the inequalities of RFC 5286, RFC 7490 and RFC 8102 as they are
+      written, with one SPF per neighbor and one per candidate tunnel endpoint; the RFCs contain
+      no code, so it is this document's transcription of their text.  The function
+      slack_pipeline is the procedure of <a href="#compute" class="auto internal xref">Section 4</a> for symmetric costs, including
+      ECMP.  Both return the same dictionary, and their equality is the correctness check.
+      Running the module performs this check on random networks and prints the arc scans of
+      both.<a href="#section-9-1" class="pilcrow">¶</a></p>
+<div class="breakable lang-python sourcecode" id="section-9-2">
+<pre>&lt;CODE BEGINS&gt; file "lfa_reference.py"
+
+"""Loop-free alternates for one router S of an undirected network,
+computed twice:
+
+  rfc_reference(adj, S)   RFC 5286, RFC 7490 and RFC 8102 evaluated
+                          as written: one SPF per neighbour and one
+                          per candidate tunnel endpoint.
+  slack_pipeline(adj, S)  this document: one SPF, one sweep for all
+                          neighbour rows, one truncated multi-source
+                          search per failure class.
+
+Both return the same dictionary, so
+    rfc_reference(adj, S)[0] == slack_pipeline(adj, S)[0]
+is the correctness check.  adj[u] = {v: cost} with positive integer
+costs, vertices 0..n-1, adj[u][v] == adj[v][u].  Standard library
+only.  Run the file for a self-test.
+"""
+
+import bisect, heapq, random
+
+
+def spf(adj, src, stats):
+    """Dijkstra from src; returns the list of distances."""
+    dist = [None] * len(adj)
+    pq = [(0, src)]
+    while pq:
+        d, v = heapq.heappop(pq)
+        if dist[v] is not None:
+            continue
+        dist[v] = d
+        for z, w in adj[v].items():
+            stats["scans"] += 1
+            if dist[z] is None:
+                heapq.heappush(pq, (d + w, z))
+    stats["spf"] += 1
+    return dist
+
+
+def best(pairs):
+    """Largest positive value, ties to the smaller id; None if no
+    value is positive."""
+    top = None
+    for value, who in pairs:
+        if value &gt; 0 and (
+            top is None
+            or value &gt; top[0]
+            or (value == top[0] and who &lt; top[1])
+        ):
+            top = (value, who)
+    return top
+
+
+def rfc_reference(adj, S):
+    """The RFC text, inequality by inequality.  E is a failed primary
+    next hop of destination D."""
+    stats = {"spf": 0, "scans": 0, "searches": 0}
+    n, nbrs = len(adj), sorted(adj[S])
+    dS = spf(adj, S, stats)
+    dN = {
+        N: spf(adj, N, stats) for N in nbrs
+    }  # RFC 5286: one SPF per neighbour
+    nh = [
+        [E for E in nbrs if adj[S][E] + dN[E][D] == dS[D]]
+        for D in range(n)
+    ]  # ECMP sets
+    out = {
+        "lfa": {},
+        "np_lfa": {},
+        "pq_link": {},
+        "pq_node": {},
+        "remote_np": {},
+    }
+    for E in nbrs:  # RFC 7490 and RFC 8102 spaces
+        Q = [
+            Y
+            for Y in range(n)
+            if Y not in (S, E) and dN[E][Y] &lt; dS[Y] + dS[E]
+        ]
+        out["pq_link"][E] = {
+            Y
+            for Y in Q
+            if any(
+                N != E and dN[N][Y] &lt; dS[N] + dS[Y] for N in nbrs
+            )
+        }
+        out["pq_node"][E] = {
+            Y
+            for Y in Q
+            if any(
+                N != E and dN[N][Y] &lt; dN[N][E] + dN[E][Y]
+                for N in nbrs
+            )
+        }
+    dY = {}
+    for D in range(n):
+        for E in nh[D] if D != S else []:
+            out["lfa"][E, D] = best(
+                (dS[N] + dS[D] - dN[N][D], N)  # Inequality 1
+                for N in nbrs
+                if N != E
+            )
+            out["np_lfa"][E, D] = best(
+                (dN[N][E] + dN[E][D] - dN[N][D], N)  # Inequality 3
+                for N in nbrs
+                if N != E
+            )
+            if (
+                D != E and out["np_lfa"][E, D] is None
+            ):  # RFC 8102: remote, node-protecting
+                margins = []
+                for Y in sorted(out["pq_node"][E]):
+                    if Y not in dY:
+                        dY[Y] = spf(
+                            adj, Y, stats
+                        )  # forward SPF at the PQ node
+                    margins.append(
+                        (
+                            min(
+                                dY[Y][X] + dN[X][D] - dY[Y][D]
+                                for X in nh[D]
+                            ),
+                            Y,
+                        )
+                    )
+                out["remote_np"][E, D] = best(margins)
+    return out, stats
+
+
+def grouped_sweep(adj, h, nbrs, stats):
+    """Grouped sweep.  Returns slack[v] = {N: sigma_S(N, v)} for the
+    neighbours N with positive slack."""
+    order = sorted(
+        nbrs, key=lambda N: (2 * h[N], N)
+    )  # bit i &lt;-&gt; i-th neighbour by radius
+    radius = [2 * h[N] for N in order]  # R_N = g(N) + h(N) = 2 h(N)
+    full = (1 &lt;&lt; len(order)) - 1
+    pend = [dict() for _ in adj]  # pend[v][label] = bitmask
+    settled = [0] * len(adj)
+    slack = [dict() for _ in adj]
+    pq = []
+    for i, N in enumerate(order):
+        pend[N][0] = 1 &lt;&lt; i
+        heapq.heappush(pq, (0, h[N], N))
+    while pq:
+        lab, _, v = heapq.heappop(pq)
+        mask = pend[v].pop(lab, 0) &amp; ~settled[v]
+        if not mask:
+            continue
+        settled[v] |= mask  # one group (v, lab, mask)
+        for i in range(len(order)):
+            if mask &gt;&gt; i &amp; 1:
+                slack[v][order[i]] = radius[i] - lab
+        for z, w in adj[v].items():
+            stats["scans"] += 1
+            nl = (
+                lab + w + h[v] - h[z]
+            )  # reduced cost of the arc is &gt;= 0
+            keep = full &amp; ~(
+                (1 &lt;&lt; bisect.bisect_right(radius, nl)) - 1
+            )  # neighbours with R &gt; nl
+            m2 = mask &amp; ~settled[z] &amp; keep
+            if m2:
+                if nl not in pend[z]:
+                    pend[z][nl] = 0
+                    heapq.heappush(pq, (nl, h[z], z))
+                pend[z][nl] |= m2
+    stats["searches"] += 1
+    return slack
+
+
+def union_of_balls(adj, h, seeds, K, targets, stats):
+    """Truncated multi-source search.  seeds = {Y: start label}.
+    Returns {v: (label, Y)}."""
+    found, todo = {}, set(targets)
+    pq = [(b, Y, Y) for Y, b in seeds.items() if b &lt; K]
+    heapq.heapify(pq)
+    while pq and todo:
+        lab, Y, v = heapq.heappop(pq)
+        if v in found:
+            continue
+        found[v] = (lab, Y)
+        todo.discard(v)
+        for z, w in adj[v].items():
+            stats["scans"] += 1
+            nl = lab + w + h[v] - h[z]
+            if z not in found and nl &lt; K:
+                heapq.heappush(pq, (nl, Y, z))
+    stats["searches"] += 1
+    return found
+
+
+def slack_pipeline(adj, S):
+    """This paper.  Same output as rfc_reference."""
+    stats = {"spf": 0, "scans": 0, "searches": 0}
+    n, nbrs = len(adj), sorted(adj[S])
+    h = spf(adj, S, stats)  # the only full SPF
+    slack = grouped_sweep(adj, h, nbrs, stats)  # all neighbour rows
+    sig = lambda N, v: slack[v].get(N, 0)  # sigma_S(N, v)
+    nh = [
+        [
+            E
+            for E in nbrs
+            if adj[S][E] == h[E] and sig(E, D) == 2 * h[E]
+        ]
+        for D in range(n)
+    ]
+    out = {
+        "lfa": {},
+        "np_lfa": {},
+        "pq_link": {},
+        "pq_node": {},
+        "remote_np": {},
+    }
+    for E in nbrs:  # Theorem 6: arithmetic on the rows
+        Q = [
+            Y for Y in range(n) if Y not in (S, E) and sig(E, Y) &gt; 0
+        ]
+        out["pq_link"][E] = {Y for Y in Q if len(slack[Y]) &gt;= 2}
+        out["pq_node"][E] = {
+            Y
+            for Y in Q
+            if any(
+                N != E
+                and sig(N, Y) - sig(N, E) &gt; sig(E, Y) - 2 * h[E]
+                for N in slack[Y]
+            )
+        }
+    classes = {}
+    for D in range(n):
+        for E in nh[D] if D != S else []:
+            out["lfa"][E, D] = best(
+                (s, N) for N, s in slack[D].items() if N != E
+            )
+            out["np_lfa"][E, D] = best(
+                (s - sig(N, E), N)
+                for N, s in slack[D].items()
+                if N != E
+            )
+            if D != E and out["np_lfa"][E, D] is None:
+                classes.setdefault((E, tuple(nh[D])), []).append(D)
+    for (
+        E,
+        H,
+    ), dests in classes.items():  # Theorem 11: one search per class
+        rho = {
+            Y: 2 * h[Y] - max(sig(X, Y) for X in H)
+            for Y in out["pq_node"][E]
+        }
+        K = max(rho.values(), default=0)
+        found = union_of_balls(
+            adj,
+            h,
+            {Y: K - r for Y, r in rho.items()},
+            K,
+            dests,
+            stats,
+        )
+        for D in dests:
+            out["remote_np"][E, D] = (
+                (K - found[D][0], found[D][1])
+                if D in found
+                else None
+            )
+    return out, stats
+
+
+def random_graph(n, extra, max_cost, rng):
+    """Connected undirected graph: a random tree plus `extra` random
+    links."""
+    adj = [dict() for _ in range(n)]
+    links = {(rng.randrange(v), v) for v in range(1, n)}
+    while len(links) &lt; n - 1 + extra:
+        u, v = sorted(rng.sample(range(n), 2))
+        links.add((u, v))
+    for u, v in links:
+        adj[u][v] = adj[v][u] = rng.randint(1, max_cost)
+    return adj
+
+
+if __name__ == "__main__":
+    rng = random.Random(2026)
+    for n, extra, max_cost, trials in (
+        (8, 4, 3, 300),
+        (30, 20, 10, 40),
+        (200, 120, 20, 3),
+    ):
+        rfc_scans = our_scans = routers = 0
+        for _ in range(trials):
+            adj = random_graph(n, extra, max_cost, rng)
+            for S in range(n):
+                a, sa = rfc_reference(adj, S)
+                b, sb = slack_pipeline(adj, S)
+                assert a == b, "outputs differ"
+                rfc_scans += sa["scans"]
+                our_scans += sb["scans"]
+                routers += 1
+        print(
+            f"n={n:4d}  routers={routers:5d}  identical output  "
+            f"arc scans: RFC {rfc_scans}, ours {our_scans}, "
+            f"ratio {rfc_scans / our_scans:.2f}"
+        )
+
+&lt;CODE ENDS&gt;</pre><a href="#section-9-2" class="pilcrow">¶</a>
+</div>
+</section>
+</div>
+<div id="vector">
+<section id="section-10">
+      <h2 id="name-test-vector">
+<a href="#section-10" class="section-number selfRef">10. </a><a href="#name-test-vector" class="section-name selfRef">Test Vector</a>
+      </h2>
+<p id="section-10-1">Seven routers 0 to 6, computing router S = 0, links (router, router, cost):<a href="#section-10-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-10-2">
+<pre>
+   (0,1,1) (0,2,1) (0,4,1) (1,2,1) (1,3,1)
+   (1,5,2) (2,6,2) (4,6,2) (5,6,3)
+</pre><a href="#section-10-2" class="pilcrow">¶</a>
+</div>
+<p id="section-10-3">Distances from S: h = [0, 1, 1, 2, 1, 3, 3].  Destination 6 has two primary next hops (2
+      and 4).  Both functions of <a href="#code" class="auto internal xref">Section 9</a> return the following, where a pair (E, D)
+      is a failed primary next hop and a destination, and a value (m, A) is a margin and an
+      alternate:<a href="#section-10-3" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-10-4">
+<pre>
+   Best loop-free alternate (RFC 5286, Inequality 1)
+     (1,1): (1, 2)   (1,3): (1, 2)   (1,5): (1, 2)   (2,2): (1, 1)
+     (2,6): (2, 4)   (4,4): none     (4,6): (2, 2)
+
+   Best node-protecting alternate (Inequality 3)
+     (2,6): (2, 4)   (4,6): (2, 2)   all others: none
+
+   Link-protecting PQ nodes (RFC 7490)
+     E=1: {2, 3, 5, 6}   E=2: {1, 3, 5, 6}   E=4: {6}
+
+   PQ nodes in the node-protecting extended P-space (RFC 8102)
+     E=1: {2, 6}         E=2: {1, 3, 5, 6}   E=4: {6}
+
+   Best-margin node-protecting remote LFA (RFC 8102), computed for
+   the pairs without a node-protecting local alternate
+     (1,3): none     (1,5): (2, 6)
+
+   Arc scans: 108 for rfc_reference (6 SPFs), 56 for slack_pipeline
+</pre><a href="#section-10-4" class="pilcrow">¶</a>
+</div>
+<p id="section-10-5">Destination 3 is reachable only through router 1, so nothing protects it against the
+      failure of that node.  Destination 5 is protected by a tunnel to router 6.<a href="#section-10-5" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="validate">
+<section id="section-11">
+      <h2 id="name-validating-this-document">
+<a href="#section-11" class="section-number selfRef">11. </a><a href="#name-validating-this-document" class="section-name selfRef">Validating This Document</a>
+      </h2>
+<p id="section-11-1">The claims of this document can be checked without trusting its text.  The reference
+      implementation, the programs behind every figure, and the formal proofs are distributed
+      with <span>[<a href="#SLACK" class="cite xref">SLACK</a>]</span> in a public repository <span>[<a href="#ARTIFACTS" class="cite xref">ARTIFACTS</a>]</span>, with a
+      script that runs all checks and prints one line (PASS, FAIL or SKIP) per claim:<a href="#section-11-1" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-11-2">
+<pre>
+   bash reproduce.sh         2 to 5 minutes: 27 checks
+   bash reproduce.sh full    about 30 minutes: larger model checking
+   bash reproduce.sh all     everything; every measurement is run
+                             again and compared with the figures
+</pre><a href="#section-11-2" class="pilcrow">¶</a>
+</div>
+<p id="section-11-3">What each kind of check establishes:<a href="#section-11-3" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-11-4.1">Proof assistant (Coq): the statements marked (*) in <a href="#slack" class="auto internal xref">Section 3</a> and <a href="#compute" class="auto internal xref">Section 4</a>, for networks of any size, without axioms: the slack identities, the
+        ball rule of <a href="#ball" class="auto internal xref">Section 3.4</a>, the formulas of <a href="#pq" class="auto internal xref">Section 3.3</a>, that a truncated
+        search yields exactly the slack row, and that the search of <a href="#union" class="auto internal xref">Section 4.5</a>
+        returns a valid endpoint of largest margin or none exactly when none exists.<a href="#section-11-4.1" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-11-4.2">Model checking (TLA+): the search of <a href="#union" class="auto internal xref">Section 4.5</a> and the grouped sweep on
+        every connected network with up to 5 routers and costs up to 2, and the unit-cost passes
+        with up to 6 routers, for every order of equal labels; deliberately wrong variants are
+        rejected.<a href="#section-11-4.2" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-11-4.3">Exhaustive test: the module of <a href="#code" class="auto internal xref">Section 9</a> on all 85,898 connected networks
+        of 3 to 6 routers within a small cost range, every router as S, against an independent
+        oracle written from the RFC inequalities.<a href="#section-11-4.3" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-11-4.4">Randomized and real-topology tests against brute-force oracles: ECMP, the update
+        procedure (state after every event and after every set of simultaneous events equals
+        recomputation), the single-failure tables,
+        the TI-LFA tests for links, nodes and local shared-risk groups (against the definitions
+        of RFC 9855 evaluated with all-pairs distances before and after each failure), and the TI-LFA labels of <a href="#tilfaupdate" class="auto internal xref">Section 6.4</a> (equal to recomputation after every set of events).<a href="#section-11-4.4" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-11-4.5">Forwarding simulation: the lists of <a href="#ulooprule" class="auto internal xref">Section 7.2</a> for failures, repairs
+        and cost changes, with one converged router against every mixture of old and new tables
+        at the others, and with all routers applying the rules; the three facts behind them are
+        also proved by an SMT solver for networks of any size.<a href="#section-11-4.5" class="pilcrow">¶</a>
+</li>
+      </ul>
+<p id="section-11-5">Not machine-proved: the Python text itself, the cost statements, <a href="#update" class="auto internal xref">Section 5</a>,
+      <a href="#tilfa" class="auto internal xref">Section 6</a> and the lists of <a href="#uloop" class="auto internal xref">Section 7</a> (tested only).  The module printed in <a href="#code" class="auto internal xref">Section 9</a> is
+      the tested one, reformatted to the line length of this document; the script
+      check_draft_listing.py among the ancillary files extracts it from this document and
+      confirms that it has the same syntax tree as the tested file, apart from documentation
+      strings.<a href="#section-11-5" class="pilcrow">¶</a></p>
+<p id="section-11-6">A reader who wants to validate independently should also read rfc_reference: it defines
+      what "correct" means for all tests of the code, so an error in it would be shared by them
+      (the oracle of the exhaustive test is written separately).<a href="#section-11-6" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="ops">
+<section id="section-12">
+      <h2 id="name-operational-considerations">
+<a href="#section-12" class="section-number selfRef">12. </a><a href="#name-operational-considerations" class="section-name selfRef">Operational Considerations</a>
+      </h2>
+<ul class="normal">
+<li class="normal" id="section-12-1.1">The procedure is local to a router.  Routers that use it interoperate with routers
+        that do not, since the alternates are the same.<a href="#section-12-1.1" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-12-1.2">Selection among several valid alternates remains a matter of local policy (<span>[<a href="#RFC7916" class="cite xref">RFC7916</a>]</span>).  As required there, the result is deterministic for a given topology:
+        ties are broken by router identifier.<a href="#section-12-1.2" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-12-1.3">Without the candidate limit of RFC 8102, a router may select tunnel endpoints that an
+        implementation with the limit would not consider.  The targeted LDP sessions or segment
+        identifiers needed for them are provisioned as for any remote LFA.<a href="#section-12-1.3" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-12-1.4">Memory: the state holds one label per router for the tree of S and one per row entry
+        and per settled router of each search; in the measurements this was 4.5 times less than
+        the SPF trees of S, its neighbors and the PQ nodes.  The optional tables of <a href="#tables" class="auto internal xref">Section 5.4</a> multiply the stored data by about 9 on the measured topologies and
+        their construction time grows with the number of links and routers.<a href="#section-12-1.4" class="pilcrow">¶</a>
+</li>
+        <li class="normal" id="section-12-1.5">While the tables are being rebuilt after an event, a further event is handled by the
+        update procedure; the alternates in use are always those of a completed computation.<a href="#section-12-1.5" class="pilcrow">¶</a>
+</li>
+      </ul>
+</section>
+</div>
+<div id="security">
+<section id="section-13">
+      <h2 id="name-security-considerations">
+<a href="#section-13" class="section-number selfRef">13. </a><a href="#name-security-considerations" class="section-name selfRef">Security Considerations</a>
+      </h2>
+<p id="section-13-1">This document specifies a computation and introduces no protocol element, message or
+      state shared between routers.  The security considerations of <span>[<a href="#RFC5286" class="cite xref">RFC5286</a>]</span>,
+      <span>[<a href="#RFC7490" class="cite xref">RFC7490</a>]</span>, <span>[<a href="#RFC8102" class="cite xref">RFC8102</a>]</span> and <span>[<a href="#RFC9855" class="cite xref">RFC9855</a>]</span> apply
+      unchanged to the alternates and repair paths that are computed.<a href="#section-13-1" class="pilcrow">¶</a></p>
+<p id="section-13-2">An error in the computation of alternates can cause forwarding loops or black holes
+      during a failure, which is when they are hardest to diagnose.  This is the reason for the
+      validation material of <a href="#validate" class="auto internal xref">Section 11</a>; an implementation should be tested
+      against the reference implementation and the test vector, and can check any computed
+      alternate directly against the inequalities of the RFCs.<a href="#section-13-2" class="pilcrow">¶</a></p>
+<p id="section-13-3">An attacker who can inject or modify link-state information can already influence
+      primary and backup paths.  The procedures here add one consideration: the work of an
+      update depends on how much of the state a change affects, and the optional tables are
+      rebuilt after every change, so frequent topology changes consume more computation than
+      with a stateless implementation.  The usual SPF throttling applies to these computations
+      as well.<a href="#section-13-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="iana">
+<section id="section-14">
+      <h2 id="name-iana-considerations">
+<a href="#section-14" class="section-number selfRef">14. </a><a href="#name-iana-considerations" class="section-name selfRef">IANA Considerations</a>
+      </h2>
+<p id="section-14-1">This document has no IANA actions.<a href="#section-14-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<section id="section-15">
+      <h2 id="name-references">
+<a href="#section-15" class="section-number selfRef">15. </a><a href="#name-references" class="section-name selfRef">References</a>
+      </h2>
+<section id="section-15.1">
+        <h3 id="name-normative-references">
+<a href="#section-15.1" class="section-number selfRef">15.1. </a><a href="#name-normative-references" class="section-name selfRef">Normative References</a>
+        </h3>
+<dl class="references">
+<dt id="RFC5286">[RFC5286]</dt>
+        <dd>
+<span class="refAuthor">Atlas, A., Ed.</span> and <span class="refAuthor">A. Zinin, Ed.</span>, <span class="refTitle">"Basic Specification for IP Fast Reroute: Loop-Free Alternates"</span>, <span class="seriesInfo">RFC 5286</span>, <span class="seriesInfo">DOI 10.17487/RFC5286</span>, <time datetime="2008-09" class="refDate">September 2008</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc5286">https://www.rfc-editor.org/info/rfc5286</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC7490">[RFC7490]</dt>
+        <dd>
+<span class="refAuthor">Bryant, S.</span>, <span class="refAuthor">Filsfils, C.</span>, <span class="refAuthor">Previdi, S.</span>, <span class="refAuthor">Shand, M.</span>, and <span class="refAuthor">N. So</span>, <span class="refTitle">"Remote Loop-Free Alternate (LFA) Fast Reroute (FRR)"</span>, <span class="seriesInfo">RFC 7490</span>, <span class="seriesInfo">DOI 10.17487/RFC7490</span>, <time datetime="2015-04" class="refDate">April 2015</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc7490">https://www.rfc-editor.org/info/rfc7490</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC8102">[RFC8102]</dt>
+        <dd>
+<span class="refAuthor">Sarkar, P., Ed.</span>, <span class="refAuthor">Hegde, S.</span>, <span class="refAuthor">Bowers, C.</span>, <span class="refAuthor">Gredler, H.</span>, and <span class="refAuthor">S. Litkowski</span>, <span class="refTitle">"Remote-LFA Node Protection and Manageability"</span>, <span class="seriesInfo">RFC 8102</span>, <span class="seriesInfo">DOI 10.17487/RFC8102</span>, <time datetime="2017-03" class="refDate">March 2017</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc8102">https://www.rfc-editor.org/info/rfc8102</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC9855">[RFC9855]</dt>
+      <dd>
+<span class="refAuthor">Bashandy, A.</span>, <span class="refAuthor">Litkowski, S.</span>, <span class="refAuthor">Filsfils, C.</span>, <span class="refAuthor">Francois, P.</span>, <span class="refAuthor">Decraene, B.</span>, and <span class="refAuthor">D. Voyer</span>, <span class="refTitle">"Topology Independent Fast Reroute Using Segment Routing"</span>, <span class="seriesInfo">RFC 9855</span>, <span class="seriesInfo">DOI 10.17487/RFC9855</span>, <time datetime="2025-10" class="refDate">October 2025</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc9855">https://www.rfc-editor.org/info/rfc9855</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+</dl>
+</section>
+<section id="section-15.2">
+        <h3 id="name-informative-references">
+<a href="#section-15.2" class="section-number selfRef">15.2. </a><a href="#name-informative-references" class="section-name selfRef">Informative References</a>
+        </h3>
+<dl class="references">
+<dt id="ARTIFACTS">[ARTIFACTS]</dt>
+        <dd>
+<span class="refAuthor">Shrivastava, S.</span>, <span class="refTitle">"Loop-free alternates by slack calculus: reference code, formal proofs, measurements and the script that reproduces them"</span>, <span class="refContent">Source code repository</span>, <time datetime="2026-12" class="refDate">December 2026</time>, <span>&lt;<a href="https://github.com/saurabhshrivastava/loop-free-alternate">https://github.com/saurabhshrivastava/loop-free-alternate</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="I-D.bashandy-rtgwg-segment-routing-uloop">[I-D.bashandy-rtgwg-segment-routing-uloop]</dt>
+        <dd>
+<span class="refAuthor">Bashandy, A.</span>, <span class="refAuthor">Filsfils, C.</span>, <span class="refAuthor">Litkowski, S.</span>, <span class="refAuthor">Decraene, B.</span>, <span class="refAuthor">Francois, P.</span>, and <span class="refAuthor">P. Psenak</span>, <span class="refTitle">"Loop avoidance using Segment Routing"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-bashandy-rtgwg-segment-routing-uloop-19</span>, <time datetime="2026-10" class="refDate">October 2026</time>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-bashandy-rtgwg-segment-routing-uloop-19">https://datatracker.ietf.org/doc/html/draft-bashandy-rtgwg-segment-routing-uloop-19</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC5715">[RFC5715]</dt>
+        <dd>
+<span class="refAuthor">Shand, M.</span> and <span class="refAuthor">S. Bryant</span>, <span class="refTitle">"A Framework for Loop-Free Convergence"</span>, <span class="seriesInfo">RFC 5715</span>, <span class="seriesInfo">DOI 10.17487/RFC5715</span>, <time datetime="2010-01" class="refDate">January 2010</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc5715">https://www.rfc-editor.org/info/rfc5715</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC7916">[RFC7916]</dt>
+        <dd>
+<span class="refAuthor">Litkowski, S., Ed.</span>, <span class="refAuthor">Decraene, B.</span>, <span class="refAuthor">Filsfils, C.</span>, <span class="refAuthor">Raza, K.</span>, <span class="refAuthor">Horneffer, M.</span>, and <span class="refAuthor">P. Sarkar</span>, <span class="refTitle">"Operational Management of Loop-Free Alternates"</span>, <span class="seriesInfo">RFC 7916</span>, <span class="seriesInfo">DOI 10.17487/RFC7916</span>, <time datetime="2016-07" class="refDate">July 2016</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc7916">https://www.rfc-editor.org/info/rfc7916</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC8333">[RFC8333]</dt>
+        <dd>
+<span class="refAuthor">Litkowski, S.</span>, <span class="refAuthor">Decraene, B.</span>, <span class="refAuthor">Filsfils, C.</span>, and <span class="refAuthor">P. Francois</span>, <span class="refTitle">"Micro-loop Prevention by Introducing a Local Convergence Delay"</span>, <span class="seriesInfo">RFC 8333</span>, <span class="seriesInfo">DOI 10.17487/RFC8333</span>, <time datetime="2018-03" class="refDate">March 2018</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc8333">https://www.rfc-editor.org/info/rfc8333</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC8405">[RFC8405]</dt>
+        <dd>
+<span class="refAuthor">Decraene, B.</span>, <span class="refAuthor">Litkowski, S.</span>, <span class="refAuthor">Gredler, H.</span>, <span class="refAuthor">Lindem, A.</span>, <span class="refAuthor">Francois, P.</span>, and <span class="refAuthor">C. Bowers</span>, <span class="refTitle">"Shortest Path First (SPF) Back-Off Delay Algorithm for Link-State IGPs"</span>, <span class="seriesInfo">RFC 8405</span>, <span class="seriesInfo">DOI 10.17487/RFC8405</span>, <time datetime="2018-06" class="refDate">June 2018</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc8405">https://www.rfc-editor.org/info/rfc8405</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RR96">[RR96]</dt>
+        <dd>
+<span class="refAuthor">Ramalingam, G.</span> and <span class="refAuthor">T. Reps</span>, <span class="refTitle">"An Incremental Algorithm for a Generalization of the Shortest-Path Problem"</span>, <span class="refContent">Journal of Algorithms 21(2), pp. 267-305</span>, <time datetime="1996" class="refDate">1996</time>. </dd>
+<dd class="break"></dd>
+<dt id="SLACK">[SLACK]</dt>
+      <dd>
+<span class="refAuthor">Shrivastava, S.</span>, <span class="refTitle">"A Slack Calculus for Loop-Free Alternates: Exact Fast-Reroute Computation, Incremental Maintenance, TI-LFA and Lower Bounds"</span>, <span class="refContent">Manuscript with ancillary files (code, measurements, formal proofs)</span>, <time datetime="2026-12" class="refDate">December 2026</time>. </dd>
+<dd class="break"></dd>
+</dl>
+</section>
+</section>
+<section id="appendix-A">
+      <h2 id="name-acknowledgements">
+<a href="#name-acknowledgements" class="section-name selfRef">Acknowledgements</a>
+      </h2>
+<p id="appendix-A-1">This document and the work it describes were produced with extensive use of an AI
+      system (Claude, Anthropic), which carried out derivations, software, experiments and
+      drafting under the author's direction.  The author is responsible for the content.<a href="#appendix-A-1" class="pilcrow">¶</a></p>
+</section>
+<div id="authors-addresses">
+<section id="appendix-B">
+      <h2 id="name-authors-address">
+<a href="#name-authors-address" class="section-name selfRef">Author's Address</a>
+      </h2>
+<address class="vcard">
+        <div dir="auto" class="left"><span class="fn nameRole">Saurabh Shrivastava</span></div>
+<div class="email">
+<span>Email:</span>
+<a href="mailto:saurabhs@stanfordalumni.org" class="email">saurabhs@stanfordalumni.org</a>
+</div>
+</address>
+</section>
+</div>
+<script>const toc = document.getElementById("toc");
+toc.querySelector("h2").addEventListener("click", e => {
+  toc.classList.toggle("active");
+});
+toc.querySelector("nav").addEventListener("click", e => {
+  toc.classList.remove("active");
+});
+</script>
+</body>
+</html>

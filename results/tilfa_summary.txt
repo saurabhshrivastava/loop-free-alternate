@@ -1,0 +1,6 @@
+[geo] topologies 225 routers 6232 | ours 6.42 SPF units (+ 7.79 n path steps) | direct evaluation 49.3 SPF runs | oracle-checked routers 3643
+[geo] link protection: 149128 repair paths, segments 0/1/2/3/4+: 67.33% 31.75% 0.93% 0.00% 0.00%; no path after failure: 105299
+[geo] node protection: 125852 repair paths, segments 0/1/2/3/4+: 54.97% 41.92% 1.49% 0.94% 0.67%; no path after failure: 111927
+[hop] topologies 225 routers 6232 | ours 5.52 SPF units (+ 8.99 n path steps) | direct evaluation 49.3 SPF runs | oracle-checked routers 3643
+[hop] link protection: 182019 repair paths, segments 0/1/2/3/4+: 68.55% 31.45% 0.00% 0.00% 0.00%; no path after failure: 105299
+[hop] node protection: 158743 repair paths, segments 0/1/2/3/4+: 60.56% 36.50% 0.35% 1.69% 0.89%; no path after failure: 111927

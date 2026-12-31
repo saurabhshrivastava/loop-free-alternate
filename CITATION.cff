@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: >-
+  If you use this code, the proofs, the results or the paper, please cite the paper
+  together with this repository, as given under preferred-citation.
+title: "Loop-free alternates by slack calculus: reference code, formal proofs and measurements"
+type: software
+authors:
+  - family-names: Shrivastava
+    given-names: Saurabh
+repository-code: "https://github.com/saurabhshrivastava/loop-free-alternate"
+url: "https://github.com/saurabhshrivastava/loop-free-alternate"
+license: BSD-3-Clause
+date-released: "2026-12-31"
+keywords:
+  - loop-free alternates
+  - IP fast reroute
+  - TI-LFA
+  - shortest paths
+  - incremental algorithms
+  - formal verification
+preferred-citation:
+  type: unpublished
+  title: >-
+    A Slack Calculus for Loop-Free Alternates: Exact Fast-Reroute Computation,
+    Incremental Maintenance, TI-LFA and Lower Bounds
+  authors:
+    - family-names: Shrivastava
+      given-names: Saurabh
+  year: 2026
+  month: 12
+  url: "https://github.com/saurabhshrivastava/loop-free-alternate"
+  notes: "Paper, reference code, formal proofs and measurements: https://github.com/saurabhshrivastava/loop-free-alternate"

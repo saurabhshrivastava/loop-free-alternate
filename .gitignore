@@ -1,0 +1,19 @@
+# created by reproduce.sh
+.venv/
+reproduced/
+validation_log.txt
+# fetched by `bash reproduce.sh setup` (checksum in the script)
+fv/tla/tla2tools.jar
+# raw per-event files of the measurements (38 MB); `bash reproduce.sh bench` writes them again
+results/*_raw.jsonl
+results/incremental_events.jsonl
+__pycache__/
+*.pyc
+*.vo
+*.vok
+*.vos
+*.glob
+.*.aux
+*.aux
+*.log
+*.out

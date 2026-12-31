@@ -1,0 +1,45 @@
+columns: one batched update | one update per event | guarded update | recomputation; arc scans per batch and router in SPF units (mean)
+[geo] topologies 225, batches 12048 (each batch is applied, then reverted; every final state checked against recomputation)
+[geo] events | batches | ours | RFC trees | share of batches: ours batched <= ours per event, ours batched < ours recomputation, ours guarded < RFC guarded
+[geo]      1 |    3570 |   1.53   1.53   1.71   3.53 |   3.24   3.24   3.72  12.73 | 100.0%  82.8%  45.7%
+[geo]      2 |    3384 |   2.74   3.11   3.04   3.62 |   6.32   7.07   7.35  13.34 |  91.8%  68.6%  54.3%
+[geo]      4 |    2994 |   4.25   5.76   4.60   3.71 |  11.04  14.34  13.17  14.51 |  89.4%  48.1%  63.4%
+[geo]      8 |    1706 |   6.36  10.45   6.62   4.16 |  21.43  33.31  26.95  18.77 |  96.2%  27.4%  71.9%
+[geo]     16 |     362 |   9.06  20.64   8.35   4.25 |  43.63  88.14  50.74  27.73 |  99.2%   4.4%  84.8%
+[geo]     32 |      32 |   9.45  27.85   6.59   3.30 |  56.17 166.32  63.25  33.48 | 100.0%   0.0%  68.8%
+[geo] update against update, 1 events: ours cheaper 44.4%, equal 20.6%, RFC trees cheaper 35.0% | dearest update: ours 13.6, RFC trees 91.3 | ours: one update saves 0.0% against per event, guarded costs 12.1% more than one update
+[geo] update against update, 2 events: ours cheaper 52.8%, equal 7.7%, RFC trees cheaper 39.5% | dearest update: ours 13.9, RFC trees 93.9 | ours: one update saves 11.9% against per event, guarded costs 10.8% more than one update
+[geo] update against update, 4 events: ours cheaper 58.7%, equal 2.0%, RFC trees cheaper 39.3% | dearest update: ours 17.5, RFC trees 134.3 | ours: one update saves 26.2% against per event, guarded costs 8.2% more than one update
+[geo] update against update, 8 events: ours cheaper 63.3%, equal 0.6%, RFC trees cheaper 36.1% | dearest update: ours 17.6, RFC trees 161.7 | ours: one update saves 39.1% against per event, guarded costs 4.1% more than one update
+[geo] update against update, 16 events: ours cheaper 71.0%, equal 0.0%, RFC trees cheaper 29.0% | dearest update: ours 19.1, RFC trees 194.5 | ours: one update saves 56.1% against per event, guarded costs -7.9% more than one update
+[geo] update against update, 32 events: ours cheaper 56.2%, equal 0.0%, RFC trees cheaper 43.8% | dearest update: ours 16.8, RFC trees 202.0 | ours: one update saves 66.1% against per event, guarded costs -30.2% more than one update
+[geo] update against update, all batches of 1 to 16 events: RFC trees cheaper in 37.3%
+[geo] n 5-49, 4 events (2722 batches): ours   4.26   5.80   4.60   3.70 | RFC trees  10.00  13.05  11.95  13.31
+[geo] n 5-49, 8 events (1438 batches): ours   6.39  10.54   6.69   4.23 | RFC trees  19.83  31.09  24.89  17.47
+[geo] n 50-99, 4 events (240 batches): ours   4.26   5.52   4.63   3.89 | RFC trees  21.65  27.27  25.35  27.00
+[geo] n 50-99, 8 events (236 batches): ours   6.54  10.52   6.56   3.86 | RFC trees  30.49  44.49  38.36  26.34
+[geo] n 100-200, 4 events (32 batches): ours   3.15   3.95   3.84   3.00 | RFC trees  19.92  26.83  25.50  22.92
+[geo] n 100-200, 8 events (32 batches): ours   4.04   5.83   4.39   2.95 | RFC trees  26.41  50.51  35.45  21.61
+[geo] n 100-200, 32 events (32 batches): ours   9.45  27.85   6.59   3.30 | RFC trees  56.17 166.32  63.25  33.48
+[hop] topologies 225, batches 12066 (each batch is applied, then reverted; every final state checked against recomputation)
+[hop] events | batches | ours | RFC trees | share of batches: ours batched <= ours per event, ours batched < ours recomputation, ours guarded < RFC guarded
+[hop]      1 |    3590 |   0.85   0.85   0.96   3.49 |   1.48   1.48   1.61  12.42 | 100.0%  92.5%  39.1%
+[hop]      2 |    3392 |   1.56   1.73   1.73   3.56 |   2.89   3.13   3.12  12.92 |  94.4%  85.2%  48.2%
+[hop]      4 |    2980 |   2.47   3.17   2.69   3.65 |   5.16   6.23   5.62  13.94 |  88.0%  74.3%  55.9%
+[hop]      8 |    1708 |   3.45   4.89   3.83   4.01 |  10.52  13.57  11.99  18.27 |  87.4%  68.9%  66.8%
+[hop]     16 |     364 |   6.50  11.81   6.74   4.37 |  25.87  40.04  31.20  28.48 |  95.6%  33.2%  82.7%
+[hop]     32 |      32 |   5.29  12.79   4.50   3.07 |  37.46  75.10  49.19  27.80 |  84.4%  43.8%  53.1%
+[hop] update against update, 1 events: ours cheaper 38.8%, equal 38.5%, RFC trees cheaper 22.7% | dearest update: ours 12.3, RFC trees 49.3 | ours: one update saves 0.0% against per event, guarded costs 12.1% more than one update
+[hop] update against update, 2 events: ours cheaper 48.1%, equal 20.6%, RFC trees cheaper 31.3% | dearest update: ours 14.3, RFC trees 47.2 | ours: one update saves 10.0% against per event, guarded costs 11.1% more than one update
+[hop] update against update, 4 events: ours cheaper 55.4%, equal 8.9%, RFC trees cheaper 35.7% | dearest update: ours 13.5, RFC trees 81.2 | ours: one update saves 22.2% against per event, guarded costs 9.1% more than one update
+[hop] update against update, 8 events: ours cheaper 64.6%, equal 4.0%, RFC trees cheaper 31.4% | dearest update: ours 14.3, RFC trees 106.9 | ours: one update saves 29.3% against per event, guarded costs 11.0% more than one update
+[hop] update against update, 16 events: ours cheaper 74.2%, equal 0.8%, RFC trees cheaper 25.0% | dearest update: ours 15.5, RFC trees 112.5 | ours: one update saves 44.9% against per event, guarded costs 3.6% more than one update
+[hop] update against update, 32 events: ours cheaper 46.9%, equal 0.0%, RFC trees cheaper 53.1% | dearest update: ours 14.4, RFC trees 169.3 | ours: one update saves 58.6% against per event, guarded costs -15.0% more than one update
+[hop] update against update, all batches of 1 to 16 events: RFC trees cheaper in 29.7%
+[hop] n 5-49, 4 events (2708 batches): ours   2.51   3.24   2.74   3.65 | RFC trees   4.90   5.95   5.33  12.87
+[hop] n 5-49, 8 events (1440 batches): ours   3.43   4.80   3.85   4.09 | RFC trees   9.74  12.42  11.06  17.22
+[hop] n 50-99, 4 events (240 batches): ours   2.13   2.61   2.26   3.78 | RFC trees   7.68   8.99   8.26  25.54
+[hop] n 50-99, 8 events (236 batches): ours   3.71   5.54   3.85   3.70 | RFC trees  14.12  18.95  16.08  24.51
+[hop] n 100-200, 4 events (32 batches): ours   1.68   1.79   1.77   2.94 | RFC trees   8.31   9.65  10.09  17.38
+[hop] n 100-200, 8 events (32 batches): ours   2.53   3.87   2.81   2.98 | RFC trees  18.77  25.54  23.49  19.45
+[hop] n 100-200, 32 events (32 batches): ours   5.29  12.79   4.50   3.07 | RFC trees  37.46  75.10  49.19  27.80

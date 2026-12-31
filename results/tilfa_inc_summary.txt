@@ -1,0 +1,14 @@
+[geo] topologies 225, routers 1349; detour labels per router: 0.99 n; from nothing 2.640 SPF units (seeds and searches, on top of the tree and the rows)
+[geo] link down events  10881 | detour labels: update 1.400 SPF units (searches 1.068, arcs at moved routers 0.331; median 0.531, p90 4.857, max 8.94) | recomputed 2.654 | labels examined: mean 7.8, median 2, p90 25, max 202; none in 33.7% | tree, rows and class searches: update 1.646
+[geo] link up   events  10881 | detour labels: update 0.895 SPF units (searches 0.490, arcs at moved routers 0.405; median 0.500, p90 2.250, max 8.87) | recomputed 2.897 | labels examined: mean 7.8, median 2, p90 25, max 202; none in 33.7% | tree, rows and class searches: update 1.149
+[geo]   5- 24 routers: topologies 122, link failures  5730, arcs   48 | arc scans: update    71, recomputed   117, ratio 1.6 | labels examined 6.8
+[geo]  25- 49 routers: topologies  86, link failures  4339, arcs  100 | arc scans: update   100, recomputed   296, ratio 2.9 | labels examined 8.6
+[geo]  50- 99 routers: topologies  15, link failures   749, arcs  167 | arc scans: update   119, recomputed   546, ratio 4.6 | labels examined 10.2
+[geo] 100-200 routers: topologies   2, link failures    63, arcs  362 | arc scans: update   195, recomputed  1343, ratio 6.9 | labels examined 17.0
+[hop] topologies 225, routers 1349; detour labels per router: 0.76 n; from nothing 2.185 SPF units (seeds and searches, on top of the tree and the rows)
+[hop] link down events  10881 | detour labels: update 1.198 SPF units (searches 0.877, arcs at moved routers 0.321; median 0.430, p90 4.167, max 8.27) | recomputed 2.151 | labels examined: mean 6.7, median 2, p90 22, max 170; none in 37.8% | tree, rows and class searches: update 1.432
+[hop] link up   events  10881 | detour labels: update 0.795 SPF units (searches 0.401, arcs at moved routers 0.395; median 0.429, p90 2.100, max 7.93) | recomputed 2.323 | labels examined: mean 6.7, median 2, p90 22, max 170; none in 37.8% | tree, rows and class searches: update 1.002
+[hop]   5- 24 routers: topologies 122, link failures  5730, arcs   48 | arc scans: update    62, recomputed    94, ratio 1.5 | labels examined 5.9
+[hop]  25- 49 routers: topologies  86, link failures  4339, arcs  100 | arc scans: update    79, recomputed   230, ratio 2.9 | labels examined 7.2
+[hop]  50- 99 routers: topologies  15, link failures   749, arcs  167 | arc scans: update    96, recomputed   424, ratio 4.4 | labels examined 8.7
+[hop] 100-200 routers: topologies   2, link failures    63, arcs  362 | arc scans: update   123, recomputed  1054, ratio 8.6 | labels examined 11.3
